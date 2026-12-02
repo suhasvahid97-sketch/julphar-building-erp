@@ -40,6 +40,7 @@ type ProfileItem = {
   email: string;
   role: "MAIN_ADMIN" | "SUB_ADMIN" | "STAFF";
   is_verified: boolean;
+  is_active: boolean;
   assigned_store_id: string | null;
   perm_view_dashboard: boolean;
   perm_billing: boolean;
@@ -57,6 +58,7 @@ type InventoryItem = {
   store_id: string;
   sku: string;
   item_name: string;
+  description: string | null;
   unit: string;
   current_stock: number;
   min_stock_alert: number;
@@ -150,6 +152,7 @@ export default function Home() {
   const [selectedItemId, setSelectedItemId] = useState("");
   const [newSku, setNewSku] = useState("");
   const [newItemName, setNewItemName] = useState("");
+  const [newItemDescription, setNewItemDescription] = useState("");
   const [newUnit, setNewUnit] = useState("Bags");
   const [minAlertQty, setMinAlertQty] = useState("10");
   const [stockQty, setStockQty] = useState("");
@@ -220,7 +223,7 @@ export default function Home() {
         .select("*")
         .eq("store_id", selectedStoreId)
         .order("created_at", { ascending: false })
-        .limit(30),
+        .limit(5000),
       supabase
         .from("expenses_hrms")
         .select("*")
@@ -234,6 +237,16 @@ export default function Home() {
     if (profilesData) {
       setProfiles(profilesData);
       const me = profilesData.find((p) => p.id === session.user.id) || null;
+      if (!me || !me.is_verified || me.is_active === false) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setCurrentUserProfile(null);
+        setInventory([]);
+        setTransactions([]);
+        setExpenses([]);
+        setAuthError(!me ? "Your ERP profile is not provisioned. Contact the Main Admin." : !me.is_verified ? "Your account is awaiting administrator verification." : "Your account has been deactivated. Contact the Main Admin.");
+        return;
+      }
       setCurrentUserProfile(me);
 
       // Lock non-MAIN_ADMIN verified users to their assigned branch if set
@@ -359,7 +372,8 @@ export default function Home() {
     const price = Number(billUnitPrice);
 
     if (!item) return notify("Select a material");
-    if (qty <= 0) return notify("Quantity must be greater than 0");
+    if (!Number.isFinite(qty) || qty <= 0) return notify("Quantity must be greater than 0");
+    if (!Number.isFinite(price) || price < 0) return notify("Enter a valid selling price");
 
     const alreadyInCart =
       cart.find((c) => c.item.id === item.id)?.qty || 0;
@@ -478,6 +492,7 @@ export default function Home() {
           store_id: selectedStoreId,
           sku: newSku.trim().toUpperCase(),
           item_name: newItemName.trim(),
+          description: newItemDescription.trim() || null,
           unit: newUnit,
           current_stock: qty,
           min_stock_alert: Number(minAlertQty) || 10,
@@ -529,6 +544,7 @@ export default function Home() {
     setStockQty("");
     setNewSku("");
     setNewItemName("");
+    setNewItemDescription("");
     setSupplierName("");
     notify("Stock updated and purchase logged!");
     fetchAllData();
@@ -845,6 +861,18 @@ export default function Home() {
   const totalVatCollected = transactions
     .filter((t) => t.txn_type === "SALE")
     .reduce((sum, t) => sum + Number(t.vat_amount_aed || 0), 0);
+  const stockReceivedQty = transactions
+    .filter((t) => t.txn_type === "STOCK_IN")
+    .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
+  const stockSoldQty = transactions
+    .filter((t) => t.txn_type === "SALE")
+    .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
+  const soldVsReceivedPercent = stockReceivedQty > 0
+    ? (stockSoldQty / stockReceivedQty) * 100
+    : 0;
+  const totalAvailableQty = inventory.reduce(
+    (sum, item) => sum + Number(item.current_stock || 0), 0
+  );
   const totalExpensesAed = expenses.reduce(
     (sum, e) => sum + Number(e.amount),
     0
@@ -978,6 +1006,28 @@ export default function Home() {
             {/* 1. DASHBOARD */}
             {activeTab === "Dashboard" && (
               <>
+                <div className="mb-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Available Stock (Total Units)</p>
+                    <h3 className="mt-3 text-2xl font-bold">{totalAvailableQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">Current selected branch</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Stock Received</p>
+                    <h3 className="mt-3 text-2xl font-bold text-emerald-700">{stockReceivedQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">From recorded stock-in transactions</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Stock Sold / Out</p>
+                    <h3 className="mt-3 text-2xl font-bold text-blue-700">{stockSoldQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">From recorded sales transactions</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Sold vs Received</p>
+                    <h3 className="mt-3 text-2xl font-bold">{soldVsReceivedPercent.toFixed(1)}%</h3>
+                    <p className="mt-1 text-xs text-slate-500">Sales quantity ÷ received quantity; not total stock depletion</p>
+                  </div>
+                </div>
                 <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
                   {canViewSellingPrice && (
                     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -1078,6 +1128,7 @@ export default function Home() {
                             >
                               <td className="px-5 py-4 font-medium">
                                 {item.item_name}
+                                {item.description && <p className="mt-1 max-w-xs text-xs font-normal text-slate-500">{item.description}</p>}
                               </td>
                               <td className="px-5 py-4 text-slate-500">
                                 {item.sku}
@@ -1270,6 +1321,7 @@ export default function Home() {
                               <tr key={line.item.id}>
                                 <td className="px-3 py-3 font-medium">
                                   {line.item.item_name}
+                                  {line.item.description && <p className="mt-1 text-xs font-normal text-slate-500">{line.item.description}</p>}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500">
                                   {line.item.current_stock} {line.item.unit}
@@ -1377,6 +1429,7 @@ export default function Home() {
                             <span>
                               {it.item.item_name} ({it.qty} {it.item.unit} × AED{" "}
                               {it.unitPrice.toFixed(2)})
+                              {it.item.description && <p className="mt-1 text-xs text-slate-500">{it.item.description}</p>}
                             </span>
                             <span className="font-semibold">
                               AED {(it.qty * it.unitPrice).toFixed(2)}
@@ -1459,6 +1512,7 @@ export default function Home() {
                             </td>
                             <td className="px-4 py-3.5 font-medium">
                               {item.item_name}
+                              {item.description && <p className="mt-1 max-w-xs text-xs font-normal text-slate-500">{item.description}</p>}
                             </td>
                             <td className="px-4 py-3.5 font-semibold">
                               {item.current_stock} {item.unit}
@@ -1600,6 +1654,20 @@ export default function Home() {
                           className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                         />
                       </div>
+                    </div>
+                  )}
+
+                  {stockMode === "NEW" && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">Product Description</label>
+                      <textarea
+                        value={newItemDescription}
+                        onChange={(e) => setNewItemDescription(e.target.value)}
+                        maxLength={500}
+                        rows={2}
+                        placeholder="Material grade, size, brand, specification or other useful details"
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
                     </div>
                   )}
 
