@@ -1,6 +1,6 @@
--- JULFAR ERP Migration 07: Stock-In RPC
--- Run this entire file in Supabase SQL Editor.
--- Uses the existing stock_transactions BEFORE INSERT trigger to update stock once.
+-- JULFAR ERP - Migration 07: Stock-In RPC
+-- Run the ENTIRE script in Supabase SQL Editor.
+-- The final SELECT returns a row if the function was created successfully.
 
 CREATE OR REPLACE FUNCTION public.record_stock_in(
   p_store_id uuid,
@@ -12,11 +12,12 @@ CREATE OR REPLACE FUNCTION public.record_stock_in(
   p_labor_per_unit numeric,
   p_sale_price numeric,
   p_supplier text
-) RETURNS uuid
+)
+RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
-AS $$
+AS $stock_in$
 DECLARE
   v_uid uuid := auth.uid();
   v_profile public.profiles%ROWTYPE;
@@ -39,7 +40,8 @@ BEGIN
   FROM public.profiles
   WHERE id = v_uid;
 
-  IF NOT FOUND OR NOT COALESCE(v_profile.is_verified, false)
+  IF NOT FOUND
+     OR NOT COALESCE(v_profile.is_verified, false)
      OR NOT COALESCE(v_profile.is_active, false) THEN
     RAISE EXCEPTION 'Account is not approved and active';
   END IF;
@@ -48,8 +50,6 @@ BEGIN
     RAISE EXCEPTION 'You do not have access to this branch';
   END IF;
 
-  -- Primary Owner bypasses module permissions. Additional Main Admins need
-  -- the explicit stock_in permission. Staff/Sub Admins use their legacy grant.
   IF NOT public.is_primary_owner() THEN
     IF v_profile.role = 'MAIN_ADMIN' THEN
       IF NOT public.has_admin_permission('stock_in') THEN
@@ -91,13 +91,11 @@ BEGIN
       RAISE EXCEPTION 'Minimum stock alert cannot be negative';
     END IF;
 
-    -- Unique (store_id, sku) constraint prevents duplicate branch SKUs.
-    -- Start at zero; the stock transaction trigger applies the received quantity.
     INSERT INTO public.inventory (
       store_id, sku, item_name, unit, current_stock, min_stock_alert,
       base_purchase_price, transport_cost_per_unit, labor_cost_per_unit,
-      true_landed_cost, base_cost, transport_cost, labor_cost, sale_price,
-      unsold_stock_value, updated_at
+      true_landed_cost, base_cost, transport_cost, labor_cost,
+      sale_price, unsold_stock_value, updated_at
     ) VALUES (
       p_store_id, v_sku, v_name, v_unit, 0, v_min_alert,
       0, 0, 0, 0, 0, 0, 0, v_sale, 0, now()
@@ -105,8 +103,7 @@ BEGIN
   ELSE
     SELECT * INTO v_item
     FROM public.inventory
-    WHERE id = p_inventory_id
-      AND store_id = p_store_id
+    WHERE id = p_inventory_id AND store_id = p_store_id
     FOR UPDATE;
 
     IF NOT FOUND THEN
@@ -116,14 +113,13 @@ BEGIN
 
     IF v_sale > 0 THEN
       UPDATE public.inventory
-      SET sale_price = v_sale,
-          updated_at = now()
+      SET sale_price = v_sale, updated_at = now()
       WHERE id = v_item_id;
     END IF;
   END IF;
 
-  -- Transport and labour inputs are per-unit; transaction columns store totals.
-  -- Do not update current_stock here: handle_stock_transaction() does that once.
+  -- The existing BEFORE INSERT stock_transactions trigger updates current_stock.
+  -- Transport and labour are entered per unit but stored as transaction totals.
   INSERT INTO public.stock_transactions (
     store_id, item_id, txn_type, quantity, base_unit_cost,
     total_transport_charge, total_labor_charge, unit_sale_price,
@@ -138,7 +134,7 @@ BEGIN
   INSERT INTO public.audit_logs (
     actor_id, store_id, action, entity_type, entity_id, details
   ) VALUES (
-    v_uid, p_store_id, 'STOCK_IN', 'INVENTORY', v_item_id::text,
+    v_uid, p_store_id, 'STOCK_IN', 'INVENTORY', v_item_id,
     jsonb_build_object(
       'quantity', p_quantity,
       'base_unit_cost', v_base,
@@ -152,11 +148,21 @@ BEGIN
 
   RETURN v_item_id;
 END;
-$$;
+$stock_in$;
 
 REVOKE ALL ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) FROM anon;
 GRANT EXECUTE ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) TO authenticated;
 
-COMMENT ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text)
-IS 'Atomically records stock-in for an existing or new branch inventory item; stock is updated only by handle_stock_transaction trigger.';
+-- Verification result: this must return exactly one row, not an empty result.
+SELECT
+  p.proname AS function_name,
+  pg_get_function_identity_arguments(p.oid) AS arguments,
+  p.prosecdef AS security_definer,
+  has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_can_execute
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname = 'record_stock_in'
+  AND pg_get_function_identity_arguments(p.oid) =
+      'p_store_id uuid, p_inventory_id uuid, p_new_item jsonb, p_quantity numeric, p_base_unit_cost numeric, p_transport_per_unit numeric, p_labor_per_unit numeric, p_sale_price numeric, p_supplier text';
