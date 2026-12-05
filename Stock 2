@@ -94,3 +94,69 @@ BEGIN
     -- Unique (store_id, sku) constraint prevents duplicate branch SKUs.
     -- Start at zero; the stock transaction trigger applies the received quantity.
     INSERT INTO public.inventory (
+      store_id, sku, item_name, unit, current_stock, min_stock_alert,
+      base_purchase_price, transport_cost_per_unit, labor_cost_per_unit,
+      true_landed_cost, base_cost, transport_cost, labor_cost, sale_price,
+      unsold_stock_value, updated_at
+    ) VALUES (
+      p_store_id, v_sku, v_name, v_unit, 0, v_min_alert,
+      0, 0, 0, 0, 0, 0, 0, v_sale, 0, now()
+    ) RETURNING id INTO v_item_id;
+  ELSE
+    SELECT * INTO v_item
+    FROM public.inventory
+    WHERE id = p_inventory_id
+      AND store_id = p_store_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Inventory item not found in the selected branch';
+    END IF;
+    v_item_id := v_item.id;
+
+    IF v_sale > 0 THEN
+      UPDATE public.inventory
+      SET sale_price = v_sale,
+          updated_at = now()
+      WHERE id = v_item_id;
+    END IF;
+  END IF;
+
+  -- Transport and labour inputs are per-unit; transaction columns store totals.
+  -- Do not update current_stock here: handle_stock_transaction() does that once.
+  INSERT INTO public.stock_transactions (
+    store_id, item_id, txn_type, quantity, base_unit_cost,
+    total_transport_charge, total_labor_charge, unit_sale_price,
+    customer_or_supplier, created_by, subtotal_aed, vat_rate, vat_amount_aed
+  ) VALUES (
+    p_store_id, v_item_id, 'IN', p_quantity, v_base,
+    v_transport * p_quantity, v_labor * p_quantity, v_sale,
+    NULLIF(trim(COALESCE(p_supplier, '')), ''), v_uid,
+    (v_base + v_transport + v_labor) * p_quantity, 0, 0
+  );
+
+  INSERT INTO public.audit_logs (
+    actor_id, store_id, action, entity_type, entity_id, details
+  ) VALUES (
+    v_uid, p_store_id, 'STOCK_IN', 'INVENTORY', v_item_id::text,
+    jsonb_build_object(
+      'quantity', p_quantity,
+      'base_unit_cost', v_base,
+      'transport_per_unit', v_transport,
+      'labor_per_unit', v_labor,
+      'sale_price', v_sale,
+      'supplier', p_supplier,
+      'source', 'record_stock_in'
+    )
+  );
+
+  RETURN v_item_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) FROM anon;
+GRANT EXECUTE ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text) TO authenticated;
+
+COMMENT ON FUNCTION public.record_stock_in(uuid,uuid,jsonb,numeric,numeric,numeric,numeric,numeric,text)
+IS 'Atomically records stock-in for an existing or new branch inventory item; stock is updated only by handle_stock_transaction trigger.';
