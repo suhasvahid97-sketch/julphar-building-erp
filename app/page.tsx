@@ -1,9 +1,1905 @@
+"use client";
 
+import React, { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+import {
+  LayoutDashboard,
+  Boxes,
+  Receipt,
+  Truck,
+  Users,
+  Store,
+  ShieldCheck,
+  Bell,
+  ArrowDownRight,
+  Package,
+  Wallet,
+  Menu,
+  LogOut,
+  CheckCircle2,
+  XCircle,
+  Lock,
+  Plus,
+  Trash2,
+  Printer,
+  UserPlus,
+  EyeOff,
+} from "lucide-react";
 
+type StoreItem = {
+  id: string;
+  name: string;
+  location: string;
+  is_hq: boolean;
+  currency: string;
+};
 
+type ProfileItem = {
+  id: string;
+  full_name: string;
+  email: string;
+  role: "MAIN_ADMIN" | "SUB_ADMIN" | "STAFF";
+  is_verified: boolean;
+  is_active: boolean;
+  assigned_store_id: string | null;
+  perm_view_dashboard: boolean;
+  perm_billing: boolean;
+  perm_stock_in: boolean;
+  perm_view_landed_cost: boolean;
+  perm_view_selling_price: boolean;
+  perm_hrms_rent: boolean;
+  perm_audit_logs: boolean;
+  perm_manage_branches: boolean;
+  perm_manage_users: boolean;
+};
 
+type InventoryItem = {
+  id: string;
+  store_id: string;
+  sku: string;
+  item_name: string;
+  description: string | null;
+  unit: string;
+  current_stock: number;
+  min_stock_alert: number;
+  base_cost: number;
+  transport_cost: number;
+  labor_cost: number;
+  sale_price: number;
+};
 
+type CartItem = {
+  item: InventoryItem;
+  qty: number;
+  unitPrice: number;
+};
 
+type StockTransaction = {
+  id: string;
+  store_id: string;
+  item_id: string | null;
+  invoice_no: string | null;
+  customer_trn: string | null;
+  txn_type: "SALE" | "STOCK_IN" | "ADJUSTMENT";
+  quantity: number;
+  sale_price_aed: number;
+  subtotal_aed: number;
+  vat_amount_aed: number;
+  total_amount_aed: number;
+  customer_or_supplier: string | null;
+  created_at: string;
+};
+
+type ExpenseHrmsItem = {
+  id: string;
+  store_id: string;
+  category: "RENT" | "SALARY" | "TRANSPORT" | "UTILITY" | "OTHER";
+  title: string;
+  staff_name: string | null;
+  amount: number;
+  expense_date: string;
+};
+
+export default function Home() {
+  // Auth & Registration State
+  const [session, setSession] = useState<any>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState<"LOGIN" | "REGISTER" | "RESET">("LOGIN");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
+  const [authError, setAuthError] = useState("");
+
+  // Navigation & Data State
+  const [activeTab, setActiveTab] = useState("Dashboard");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [stores, setStores] = useState<StoreItem[]>([]);
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(
+    "11111111-1111-1111-1111-111111111111"
+  );
+  const [profiles, setProfiles] = useState<ProfileItem[]>([]);
+  const [currentUserProfile, setCurrentUserProfile] =
+    useState<ProfileItem | null>(null);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [transactions, setTransactions] = useState<StockTransaction[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseHrmsItem[]>([]);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  // Multi-Item UAE VAT Billing State
+  const [selectedBillItemId, setSelectedBillItemId] = useState("");
+  const [billQty, setBillQty] = useState("1");
+  const [billUnitPrice, setBillUnitPrice] = useState("");
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [customerTrn, setCustomerTrn] = useState("");
+  const [lastInvoice, setLastInvoice] = useState<{
+    invoiceNo: string;
+    date: string;
+    storeName: string;
+    storeLocation: string;
+    customerName: string;
+    customerTrn: string;
+    items: CartItem[];
+    subtotal: number;
+    vat: number;
+    grandTotal: number;
+  } | null>(null);
+
+  // Stock-In Form State
+  const [stockMode, setStockMode] = useState<"EXISTING" | "NEW">("EXISTING");
+  const [selectedItemId, setSelectedItemId] = useState("");
+  const [newSku, setNewSku] = useState("");
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemDescription, setNewItemDescription] = useState("");
+  const [newUnit, setNewUnit] = useState("Bags");
+  const [minAlertQty, setMinAlertQty] = useState("10");
+  const [stockQty, setStockQty] = useState("");
+  const [baseCost, setBaseCost] = useState("");
+  const [transportCost, setTransportCost] = useState("0");
+  const [laborCost, setLaborCost] = useState("0");
+  const [salePrice, setSalePrice] = useState("");
+  const [supplierName, setSupplierName] = useState("");
+
+  // Branch & Expense Form State
+  const [newBranchName, setNewBranchName] = useState("");
+  const [newBranchLocation, setNewBranchLocation] = useState("");
+  const [expCategory, setExpCategory] = useState<
+    "RENT" | "SALARY" | "TRANSPORT" | "UTILITY" | "OTHER"
+  >("SALARY");
+  const [expTitle, setExpTitle] = useState("");
+  const [expStaffName, setExpStaffName] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expDate, setExpDate] = useState("");
+
+  useEffect(() => {
+    setExpDate(new Date().toISOString().split("T")[0]);
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      setSession(session);
+      if (event === "PASSWORD_RECOVERY") {
+        setAuthMode("RESET");
+        setAuthError("");
+        setAuthMessage("Enter your new password below.");
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (session?.user) {
+      fetchAllData();
+    }
+  }, [session, selectedStoreId]);
+
+  function notify(msg: string) {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(""), 3500);
+  }
+
+  async function fetchAllData() {
+    const [
+      { data: storesData },
+      { data: profilesData },
+      { data: txnData },
+      { data: expData },
+    ] = await Promise.all([
+      supabase.from("stores").select("*").order("is_hq", { ascending: false }),
+      supabase
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("stock_transactions")
+        .select("*")
+        .eq("store_id", selectedStoreId)
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      supabase
+        .from("expenses_hrms")
+        .select("*")
+        .eq("store_id", selectedStoreId)
+        .order("expense_date", { ascending: false }),
+    ]);
+
+    if (storesData) setStores(storesData);
+
+    let effectiveStoreId = selectedStoreId;
+    if (profilesData) {
+      setProfiles(profilesData);
+      const me = profilesData.find((p) => p.id === session.user.id) || null;
+      if (!me || !me.is_verified || me.is_active === false) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setCurrentUserProfile(null);
+        setInventory([]);
+        setTransactions([]);
+        setExpenses([]);
+        setAuthError(!me ? "Your ERP profile is not provisioned. Contact the Main Admin." : !me.is_verified ? "Your account is awaiting administrator verification." : "Your account has been deactivated. Contact the Main Admin.");
+        return;
+      }
+      setCurrentUserProfile(me);
+
+      // Lock non-MAIN_ADMIN verified users to their assigned branch if set
+      if (
+        me &&
+        me.role !== "MAIN_ADMIN" &&
+        me.assigned_store_id &&
+        me.assigned_store_id !== selectedStoreId
+      ) {
+        effectiveStoreId = me.assigned_store_id;
+        setSelectedStoreId(me.assigned_store_id);
+      }
+    }
+
+    const { data: invData } = await supabase
+      .from("inventory")
+      .select("*")
+      .eq("store_id", effectiveStoreId)
+      .order("item_name", { ascending: true });
+
+    if (invData) {
+      setInventory(invData);
+      if (invData.length > 0) {
+        if (!selectedItemId) setSelectedItemId(invData[0].id);
+        if (!selectedBillItemId) {
+          setSelectedBillItemId(invData[0].id);
+          setBillUnitPrice(String(invData[0].sale_price));
+        }
+      }
+    }
+    if (txnData) setTransactions(txnData);
+    if (expData) setExpenses(expData);
+  }
+
+  async function handleAuthSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthMessage("");
+
+    if (authMode === "RESET") {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) setAuthError(error.message);
+      else {
+        setPassword("");
+        setAuthMessage("Password updated. You can now sign in with your new password.");
+        setAuthMode("LOGIN");
+      }
+      return;
+    }
+
+    if (authMode === "LOGIN") {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) setAuthError(error.message);
+      return;
+    }
+
+    const redirectTo = typeof window !== "undefined" ? `${window.location.origin}/` : undefined;
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: fullName || email.split("@")[0] },
+        emailRedirectTo: redirectTo,
+      },
+    });
+    if (error) setAuthError(error.message);
+    else if (data.session) setSession(data.session);
+    else {
+      setAuthMessage("Registration received. Check your email and confirm your address before signing in. Your ERP access may also require Main Admin approval.");
+      setAuthMode("LOGIN");
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: typeof window !== "undefined" ? window.location.origin : undefined },
+    });
+    if (error) setAuthError(error.message);
+  }
+
+  async function handleForgotPassword() {
+    setAuthError("");
+    setAuthMessage("");
+    if (!email.trim()) {
+      setAuthError("Enter your email address first.");
+      return;
+    }
+    const redirectTo = typeof window !== "undefined" ? `${window.location.origin}/` : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) setAuthError(error.message);
+    else setAuthMessage("If an account exists for this email, a password-reset link has been sent.");
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    setSession(null);
+    setCurrentUserProfile(null);
+  }
+
+  async function updateUserProfile(
+    userId: string,
+    updates: Partial<ProfileItem>
+  ) {
+    const { error } = await supabase
+      .from("profiles")
+      .update(updates)
+      .eq("id", userId);
+
+    if (error) notify(`Error: ${error.message}`);
+    else {
+      notify("User permissions & access updated!");
+      fetchAllData();
+    }
+  }
+
+  // Add item to UAE VAT Bill Cart
+  function handleAddToBillCart(e: React.FormEvent) {
+    e.preventDefault();
+    const item = inventory.find((i) => i.id === selectedBillItemId);
+    const qty = Number(billQty);
+    const price = Number(billUnitPrice);
+
+    if (!item) return notify("Select a material");
+    if (!Number.isFinite(qty) || qty <= 0) return notify("Quantity must be greater than 0");
+    if (!Number.isFinite(price) || price < 0) return notify("Enter a valid selling price");
+
+    const alreadyInCart =
+      cart.find((c) => c.item.id === item.id)?.qty || 0;
+    if (qty + alreadyInCart > Number(item.current_stock)) {
+      return notify(
+        `Insufficient stock! Available: ${item.current_stock} ${item.unit}`
+      );
+    }
+
+    setCart((prev) => {
+      const existingIndex = prev.findIndex((c) => c.item.id === item.id);
+      if (existingIndex > -1) {
+        const updated = [...prev];
+        updated[existingIndex].qty += qty;
+        updated[existingIndex].unitPrice = price;
+        return updated;
+      }
+      return [...prev, { item, qty, unitPrice: price }];
+    });
+
+    setBillQty("1");
+  }
+
+  function removeFromCart(itemId: string) {
+    setCart((prev) => prev.filter((c) => c.item.id !== itemId));
+  }
+
+  // Finalize UAE Tax Invoice
+  async function handleFinalizeInvoice() {
+    if (cart.length === 0) return notify("Add at least one item to the bill");
+    if (!selectedStoreId) return notify("Select a branch before billing");
+    const subtotal = cart.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
+    const vat = subtotal * 0.05;
+    const grandTotal = subtotal + vat;
+    const { data: invoiceId, error } = await supabase.rpc("create_sales_invoice", {
+      p_store_id: selectedStoreId,
+      p_customer_name: customerName.trim() || "Walk-in Customer",
+      p_customer_phone: customerPhone.trim() || null,
+      p_customer_email: customerEmail.trim() || null,
+      p_customer_trn: customerTrn.trim() || null,
+      p_items: cart.map((line) => ({ inventory_id: line.item.id, quantity: line.qty, unit_sale_price: line.unitPrice })),
+      p_notes: "Created through Julfar ERP",
+    });
+    if (error) return notify(`Billing failed: ${error.message}`);
+    if (!invoiceId) return notify("Invoice was not created. No invoice ID was returned.");
+    const activeStore = stores.find((store) => store.id === selectedStoreId);
+    const invoiceNo = `INV-${String(invoiceId).slice(0, 8).toUpperCase()}`;
+    setLastInvoice({
+      invoiceNo, date: new Date().toLocaleString(),
+      storeName: activeStore?.name || "Julfar Building Materials LLC",
+      storeLocation: activeStore?.location || "Ras Al Khaimah, UAE",
+      customerName: customerName.trim() || "Walk-in Customer",
+      customerTrn: customerTrn.trim() || "N/A",
+      items: [...cart], subtotal, vat, grandTotal,
+    });
+    setCart([]);
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerEmail("");
+    setCustomerTrn("");
+    notify(`Tax invoice ${invoiceNo} created successfully.`);
+    await fetchAllData();
+  }
+
+  async function handleStockIn(e: React.FormEvent) {
+    e.preventDefault();
+    const qty = Number(stockQty), bCost = Number(baseCost), tCost = Number(transportCost);
+    const lCost = Number(laborCost), sPrice = Number(salePrice);
+    if (!selectedStoreId) return notify("Select a branch first");
+    if (!Number.isFinite(qty) || qty <= 0) return notify("Quantity must be greater than 0");
+    if ([bCost, tCost, lCost, sPrice].some((v) => !Number.isFinite(v) || v < 0)) return notify("Costs and selling price must be valid non-negative numbers");
+    const isNewItem = stockMode === "NEW";
+    if (isNewItem && (!newSku.trim() || !newItemName.trim() || !newUnit.trim())) return notify("Enter SKU, item name and unit for the new item");
+    if (!isNewItem && !selectedItemId) return notify("Select an existing inventory item");
+    const { data: itemId, error } = await supabase.rpc("record_stock_in", {
+      p_store_id: selectedStoreId,
+      p_inventory_id: isNewItem ? null : selectedItemId,
+      p_new_item: isNewItem ? { sku: newSku.trim().toUpperCase(), item_name: newItemName.trim(), unit: newUnit, min_stock_alert: Number(minAlertQty) || 10 } : null,
+      p_quantity: qty,
+      p_base_unit_cost: bCost,
+      p_transport_per_unit: tCost,
+      p_labor_per_unit: lCost,
+      p_sale_price: sPrice,
+      p_supplier: supplierName.trim() || null,
+    });
+    if (error) return notify(`Stock-In failed: ${error.message}`);
+    if (!itemId) return notify("Stock-In did not return an inventory item ID");
+    setStockQty("");
+    setNewSku("");
+    setNewItemName("");
+    setNewItemDescription("");
+    setSupplierName("");
+    notify("Stock-In recorded successfully. Inventory was updated by the database transaction.");
+    await fetchAllData();
+  }
+
+  async function handleAddBranch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newBranchName.trim()) return;
+    const { error } = await supabase.from("stores").insert({
+      name: newBranchName,
+      location: newBranchLocation || "UAE",
+      is_hq: false,
+      currency: "AED",
+    });
+    if (error) notify(`Error: ${error.message}`);
+    else {
+      setNewBranchName("");
+      setNewBranchLocation("");
+      notify("New branch added!");
+      fetchAllData();
+    }
+  }
+
+  async function handleAddExpense(e: React.FormEvent) {
+    e.preventDefault();
+    const amt = Number(expAmount);
+    if (!expTitle.trim() || amt <= 0)
+      return notify("Enter valid title & amount");
+
+    const { error } = await supabase.from("expenses_hrms").insert({
+      store_id: selectedStoreId,
+      category: expCategory,
+      title: expTitle.trim(),
+      staff_name: expStaffName.trim() || null,
+      amount: amt,
+      expense_date: expDate,
+      created_by: session.user.id,
+    });
+
+    if (error) return notify(`Error: ${error.message}`);
+
+    setExpTitle("");
+    setExpStaffName("");
+    setExpAmount("");
+    notify("Expense / HRMS record saved!");
+    fetchAllData();
+  }
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-white">
+        Loading Julfar ERP...
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 1. LOGIN & SELF-REGISTRATION SCREEN
+  // ==========================================================================
+  if (!session) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
+        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-white shadow-xl">
+          <div className="mb-6 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600">
+              {authMode === "LOGIN" ? <Lock size={24} /> : authMode === "REGISTER" ? <UserPlus size={24} /> : <Lock size={24} />}
+            </div>
+            <h1 className="text-2xl font-bold tracking-wide">JULFAR ERP</h1>
+            <p className="mt-1 text-xs uppercase tracking-widest text-slate-400">
+              Building Materials LLC · UAE
+            </p>
+          </div>
+
+          {authMode !== "RESET" && <div className="mb-6 grid grid-cols-2 rounded-lg bg-slate-800 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("LOGIN");
+                setAuthError("");
+              }}
+              className={`rounded-md py-2 ${
+                authMode === "LOGIN"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-400"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("REGISTER");
+                setAuthError("");
+              }}
+              className={`rounded-md py-2 ${
+                authMode === "REGISTER"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-400"
+              }`}
+            >
+              Register Account
+            </button>
+          </div>}
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            {authMode === "REGISTER" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-400">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter your name"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400">
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@julfar.ae"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400">
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 8 characters"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            {authError && (
+              <p className="rounded-lg bg-red-500/10 p-3 text-xs text-red-400">
+                {authError}
+              </p>
+            )}
+            {authMessage && (
+              <p className="rounded-lg bg-green-500/10 p-3 text-xs text-green-400">
+                {authMessage}
+              </p>
+            )}
+
+            {authMode === "LOGIN" && (
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <button type="button" onClick={handleForgotPassword} className="text-blue-400 hover:text-blue-300">Forgot password?</button>
+                <button type="button" onClick={handleGoogleSignIn} className="text-slate-300 hover:text-white">Continue with Google</button>
+              </div>
+            )}
+            {authMode === "RESET" && (
+              <button type="button" onClick={() => { setAuthMode("LOGIN"); setAuthError(""); setAuthMessage(""); }} className="w-full text-xs text-slate-400 hover:text-white">Back to sign in</button>
+            )}
+            <button type="submit" className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-500">
+              {authMode === "LOGIN" ? "Sign In to ERP" : authMode === "REGISTER" ? "Create Account" : "Update Password"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 2. UNVERIFIED USER VIEW (ONLY PRODUCT AVAILABILITY - ZERO PRICES/COSTS)
+  // ==========================================================================
+  if (currentUserProfile && !currentUserProfile.is_verified) {
+    return (
+      <main className="min-h-screen bg-slate-100 text-slate-900">
+        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
+          <div>
+            <h1 className="text-lg font-bold">
+              JULFAR BUILDING MATERIALS LLC
+            </h1>
+            <p className="text-xs text-amber-600">
+              Account Pending Admin Verification · Catalog View Only (Prices
+              Hidden)
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <select
+              value={selectedStoreId}
+              onChange={(e) => setSelectedStoreId(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium"
+            >
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white"
+            >
+              <LogOut size={14} /> Sign Out
+            </button>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-5xl p-6">
+          <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+            <EyeOff size={20} className="flex-shrink-0 text-amber-600" />
+            <div className="text-xs">
+              <p className="font-bold">
+                Welcome, {currentUserProfile.full_name}!
+              </p>
+              <p className="mt-0.5">
+                Your credentials are created. Until the Main Admin verifies your
+                account and assigns your branch/permissions, you can only view
+                available stock quantities. All purchase costs, selling prices,
+                billing, and financial data are restricted.
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-6 py-4">
+              <h2 className="font-bold">Available Building Materials</h2>
+            </div>
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-6 py-3">SKU</th>
+                  <th className="px-6 py-3">Material Name</th>
+                  <th className="px-6 py-3">Available Quantity</th>
+                  <th className="px-6 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {inventory.map((item) => (
+                  <tr key={item.id}>
+                    <td className="px-6 py-4 text-slate-500">{item.sku}</td>
+                    <td className="px-6 py-4 font-medium">{item.item_name}</td>
+                    <td className="px-6 py-4">
+                      {item.current_stock} {item.unit}
+                    </td>
+                    <td className="px-6 py-4">
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-medium ${
+                          Number(item.current_stock) > 0
+                            ? "bg-green-100 text-green-700"
+                            : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {Number(item.current_stock) > 0
+                          ? "In Stock"
+                          : "Out of Stock"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // ==========================================================================
+  // 3. VERIFIED USER ERP (DYNAMICALLY FILTERED BY ADMIN-ASSIGNED PERMISSIONS)
+  // ==========================================================================
+  const isMainAdmin = currentUserProfile?.role === "MAIN_ADMIN";
+  const canViewLandedCost =
+    isMainAdmin || Boolean(currentUserProfile?.perm_view_landed_cost);
+  const canViewSellingPrice =
+    isMainAdmin || Boolean(currentUserProfile?.perm_view_selling_price);
+  const canBilling = isMainAdmin || Boolean(currentUserProfile?.perm_billing);
+  const canStockIn = isMainAdmin || Boolean(currentUserProfile?.perm_stock_in);
+  const canHrmsRent =
+    isMainAdmin || Boolean(currentUserProfile?.perm_hrms_rent);
+  const canManageBranches =
+    isMainAdmin || Boolean(currentUserProfile?.perm_manage_branches);
+  const canManageUsers =
+    isMainAdmin || Boolean(currentUserProfile?.perm_manage_users);
+
+  const visibleMenu = [
+    { name: "Dashboard", icon: LayoutDashboard, allowed: true },
+    { name: "Billing", icon: Receipt, allowed: canBilling },
+    { name: "Inventory", icon: Boxes, allowed: true },
+    { name: "Stock In", icon: Truck, allowed: canStockIn },
+    { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent },
+    { name: "Branches", icon: Store, allowed: canManageBranches },
+    { name: "Admin & Permissions", icon: ShieldCheck, allowed: canManageUsers },
+  ].filter((m) => m.allowed);
+
+  const lowStockItems = inventory.filter(
+    (item) => Number(item.current_stock) <= Number(item.min_stock_alert)
+  );
+  const totalUnsoldValue = inventory.reduce(
+    (sum, item) => sum + Number(item.current_stock) * Number(item.sale_price),
+    0
+  );
+  const totalSalesAed = transactions
+    .filter((t) => t.txn_type === "SALE")
+    .reduce((sum, t) => sum + Number(t.total_amount_aed), 0);
+  const totalVatCollected = transactions
+    .filter((t) => t.txn_type === "SALE")
+    .reduce((sum, t) => sum + Number(t.vat_amount_aed || 0), 0);
+  const stockReceivedQty = transactions
+    .filter((t) => t.txn_type === "STOCK_IN")
+    .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
+  const stockSoldQty = transactions
+    .filter((t) => t.txn_type === "SALE")
+    .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
+  const soldVsReceivedPercent = stockReceivedQty > 0
+    ? (stockSoldQty / stockReceivedQty) * 100
+    : 0;
+  const totalAvailableQty = inventory.reduce(
+    (sum, item) => sum + Number(item.current_stock || 0), 0
+  );
+  const totalExpensesAed = expenses.reduce(
+    (sum, e) => sum + Number(e.amount),
+    0
+  );
+
+  const currentStoreName =
+    stores.find((s) => s.id === selectedStoreId)?.name ||
+    "Ras Al Khaimah Main HQ";
+
+  // Cart totals
+  const cartSubtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
+  const cartVat = applyVat ? cartSubtotal * 0.05 : 0;
+  const cartGrandTotal = cartSubtotal + cartVat;
+
+  return (
+    <main className="min-h-screen bg-slate-100 text-slate-900">
+      <div className="flex min-h-screen">
+        {/* SIDEBAR */}
+        <aside
+          className={`${
+            mobileMenuOpen ? "fixed inset-y-0 left-0 z-50 flex" : "hidden"
+          } w-64 flex-shrink-0 flex-col bg-slate-950 text-white lg:flex`}
+        >
+          <div className="border-b border-slate-800 px-6 py-6">
+            <h1 className="text-xl font-bold tracking-wide">JULFAR</h1>
+            <p className="mt-1 text-xs text-slate-400">
+              BUILDING MATERIALS LLC
+            </p>
+          </div>
+
+          <div className="px-4 py-5">
+            <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
+              Authorized Modules
+            </p>
+            <nav className="space-y-1">
+              {visibleMenu.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.name;
+                return (
+                  <button
+                    key={item.name}
+                    onClick={() => {
+                      setActiveTab(item.name);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm transition ${
+                      isActive
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    <Icon size={18} />
+                    <span>{item.name}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="mt-auto border-t border-slate-800 p-5">
+            <p className="text-sm font-medium">
+              {currentUserProfile?.full_name}
+            </p>
+            <p className="mt-0.5 text-xs text-blue-400">
+              {currentUserProfile?.role}
+            </p>
+            <button
+              onClick={handleLogout}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+            >
+              <LogOut size={14} /> Sign Out
+            </button>
+          </div>
+        </aside>
+
+        {/* MAIN CONTENT */}
+        <div className="min-w-0 flex-1">
+          <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 lg:px-8">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                className="rounded-lg border border-slate-200 p-2 lg:hidden"
+              >
+                <Menu size={20} />
+              </button>
+              <div>
+                <h2 className="text-xl font-bold">{activeTab}</h2>
+                <p className="text-sm text-slate-500">{currentStoreName}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {/* Branch Switcher (Locked if admin assigned a specific branch to non-MAIN_ADMIN) */}
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <Store size={16} className="text-blue-600" />
+                {isMainAdmin || !currentUserProfile?.assigned_store_id ? (
+                  <select
+                    value={selectedStoreId}
+                    onChange={(e) => setSelectedStoreId(e.target.value)}
+                    className="bg-transparent text-sm font-medium focus:outline-none"
+                  >
+                    {stores.map((store) => (
+                      <option key={store.id} value={store.id}>
+                        {store.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-sm font-medium">
+                    {currentStoreName} (Assigned)
+                  </span>
+                )}
+              </div>
+
+              <button className="relative rounded-lg border border-slate-200 p-2">
+                <Bell size={18} />
+                {lowStockItems.length > 0 && (
+                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          <div className="p-5 lg:p-8">
+            {statusMessage && (
+              <div className="mb-5 rounded-xl bg-blue-600 px-4 py-3 text-sm font-medium text-white shadow">
+                {statusMessage}
+              </div>
+            )}
+
+            {/* 1. DASHBOARD */}
+            {activeTab === "Dashboard" && (
+              <>
+                <div className="mb-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Available Stock (Total Units)</p>
+                    <h3 className="mt-3 text-2xl font-bold">{totalAvailableQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">Current selected branch</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Stock Received</p>
+                    <h3 className="mt-3 text-2xl font-bold text-emerald-700">{stockReceivedQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">From recorded stock-in transactions</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Stock Sold / Out</p>
+                    <h3 className="mt-3 text-2xl font-bold text-blue-700">{stockSoldQty.toLocaleString()}</h3>
+                    <p className="mt-1 text-xs text-slate-500">From recorded sales transactions</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-slate-500">Sold vs Received</p>
+                    <h3 className="mt-3 text-2xl font-bold">{soldVsReceivedPercent.toFixed(1)}%</h3>
+                    <p className="mt-1 text-xs text-slate-500">Sales quantity ÷ received quantity; not total stock depletion</p>
+                  </div>
+                </div>
+                <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                  {canViewSellingPrice && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm text-slate-500">
+                          Total Sales (Incl. VAT)
+                        </p>
+                        <Receipt className="text-blue-600" size={20} />
+                      </div>
+                      <h3 className="mt-4 text-2xl font-bold">
+                        AED {totalSalesAed.toLocaleString()}
+                      </h3>
+                      <p className="mt-2 text-xs text-slate-500">
+                        UAE 5% VAT Collected: AED{" "}
+                        {totalVatCollected.toFixed(2)}
+                      </p>
+                    </div>
+                  )}
+
+                  {canViewSellingPrice && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm text-slate-500">
+                          Unsold Stock Value
+                        </p>
+                        <Package className="text-indigo-600" size={20} />
+                      </div>
+                      <h3 className="mt-4 text-2xl font-bold">
+                        AED {totalUnsoldValue.toLocaleString()}
+                      </h3>
+                      <p className="mt-2 text-xs text-slate-500">
+                        {inventory.length} active materials
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm text-slate-500">Stock Alerts</p>
+                      <Boxes className="text-orange-600" size={20} />
+                    </div>
+                    <h3 className="mt-4 text-2xl font-bold">
+                      {lowStockItems.length} Items
+                    </h3>
+                    <p className="mt-2 flex items-center gap-1 text-xs text-orange-600">
+                      <ArrowDownRight size={14} />
+                      Low stock items
+                    </p>
+                  </div>
+
+                  {canHrmsRent && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm text-slate-500">
+                          HRMS & Shop Expenses
+                        </p>
+                        <Wallet className="text-emerald-600" size={20} />
+                      </div>
+                      <h3 className="mt-4 text-2xl font-bold">
+                        AED {totalExpensesAed.toLocaleString()}
+                      </h3>
+                      <p className="mt-2 text-xs text-slate-500">
+                        Rent & staff salaries
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* INVENTORY TABLE ON DASHBOARD */}
+                <div className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="border-b border-slate-200 px-5 py-4">
+                    <h3 className="font-semibold">
+                      Branch Stock ({currentStoreName})
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-5 py-3">Item</th>
+                          <th className="px-5 py-3">SKU</th>
+                          <th className="px-5 py-3">Available</th>
+                          {canViewSellingPrice && (
+                            <th className="px-5 py-3">Selling Price</th>
+                          )}
+                          <th className="px-5 py-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {inventory.map((item) => {
+                          const isLow =
+                            Number(item.current_stock) <=
+                            Number(item.min_stock_alert);
+                          return (
+                            <tr
+                              key={item.id}
+                              className="border-t border-slate-100"
+                            >
+                              <td className="px-5 py-4 font-medium">
+                                {item.item_name}
+                                {item.description && <p className="mt-1 max-w-xs text-xs font-normal text-slate-500">{item.description}</p>}
+                              </td>
+                              <td className="px-5 py-4 text-slate-500">
+                                {item.sku}
+                              </td>
+                              <td className="px-5 py-4">
+                                {item.current_stock} {item.unit}
+                              </td>
+                              {canViewSellingPrice && (
+                                <td className="px-5 py-4 font-medium">
+                                  AED {Number(item.sale_price).toFixed(2)}
+                                </td>
+                              )}
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                                    isLow
+                                      ? "bg-orange-100 text-orange-700"
+                                      : "bg-green-100 text-green-700"
+                                  }`}
+                                >
+                                  {isLow ? "Low Stock" : "Available"}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* 2. UAE 5% VAT BILLING & TAX INVOICE */}
+            {activeTab === "Billing" && canBilling && (
+              <div className="grid gap-6 xl:grid-cols-12">
+                {/* LEFT: ADD ITEMS TO INVOICE */}
+                <div className="space-y-6 xl:col-span-5">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <h3 className="text-lg font-bold">
+                      Add Materials to UAE Tax Invoice
+                    </h3>
+                    <form
+                      onSubmit={handleAddToBillCart}
+                      className="mt-4 space-y-4"
+                    >
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Select Material (Shows Available Stock)
+                        </label>
+                        <select
+                          value={selectedBillItemId}
+                          onChange={(e) => {
+                            setSelectedBillItemId(e.target.value);
+                            const found = inventory.find(
+                              (i) => i.id === e.target.value
+                            );
+                            if (found)
+                              setBillUnitPrice(String(found.sale_price));
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        >
+                          {inventory.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.item_name} — Available:{" "}
+                              {item.current_stock} {item.unit} (AED{" "}
+                              {item.sale_price})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600">
+                            Units to Sell
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="any"
+                            required
+                            value={billQty}
+                            onChange={(e) => setBillQty(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600">
+                            Unit Selling Price (AED)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            required
+                            value={billUnitPrice}
+                            onChange={(e) => setBillUnitPrice(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+                      >
+                        <Plus size={16} /> Add Line to Bill
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* CUSTOMER & VAT SETTINGS */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <h3 className="font-bold">Customer & UAE VAT Details</h3>
+                    <div className="mt-4 space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Customer / Company Name
+                        </label>
+                        <input
+                          type="text"
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="e.g., Al Hamra Construction LLC"
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">Customer Phone</label>
+                        <input type="tel" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+971..." className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">Customer Email</label>
+                        <input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} placeholder="accounts@customer.ae" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Customer TRN (Tax Registration No. - Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={customerTrn}
+                          onChange={(e) => setCustomerTrn(e.target.value)}
+                          placeholder="100XXXXXXXXXXXX"
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800">UAE standard VAT is applied at 5% by the secure invoice function.</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* RIGHT: LIVE UAE TAX INVOICE PREVIEW */}
+                <div className="space-y-6 xl:col-span-7">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+                      <div>
+                        <h3 className="text-lg font-bold">
+                          TAX INVOICE (UAE VAT)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {currentStoreName}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
+                        AED Currency
+                      </span>
+                    </div>
+
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                          <tr>
+                            <th className="px-3 py-2">Material</th>
+                            <th className="px-3 py-2">Avail.</th>
+                            <th className="px-3 py-2">Sell Qty</th>
+                            <th className="px-3 py-2">Rate</th>
+                            <th className="px-3 py-2">VAT (5%)</th>
+                            <th className="px-3 py-2">Total</th>
+                            <th className="px-3 py-2"></th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {cart.map((line) => {
+                            const lineSub = line.qty * line.unitPrice;
+                            const lineVat = applyVat ? lineSub * 0.05 : 0;
+                            return (
+                              <tr key={line.item.id}>
+                                <td className="px-3 py-3 font-medium">
+                                  {line.item.item_name}
+                                  {line.item.description && <p className="mt-1 text-xs font-normal text-slate-500">{line.item.description}</p>}
+                                </td>
+                                <td className="px-3 py-3 text-xs text-slate-500">
+                                  {line.item.current_stock} {line.item.unit}
+                                </td>
+                                <td className="px-3 py-3 font-semibold">
+                                  {line.qty} {line.item.unit}
+                                </td>
+                                <td className="px-3 py-3">
+                                  AED {line.unitPrice.toFixed(2)}
+                                </td>
+                                <td className="px-3 py-3 text-slate-500">
+                                  AED {lineVat.toFixed(2)}
+                                </td>
+                                <td className="px-3 py-3 font-bold">
+                                  AED {(lineSub + lineVat).toFixed(2)}
+                                </td>
+                                <td className="px-3 py-3">
+                                  <button
+                                    onClick={() => removeFromCart(line.item.id)}
+                                    className="text-red-500 hover:text-red-700"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {cart.length === 0 && (
+                            <tr>
+                              <td
+                                colSpan={7}
+                                className="py-8 text-center text-xs text-slate-400"
+                              >
+                                No items in current bill yet. Add materials from
+                                the left panel.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* UAE VAT BREAKDOWN */}
+                    <div className="mt-6 border-t border-slate-200 pt-4 text-sm">
+                      <div className="ml-auto max-w-xs space-y-2">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Taxable Subtotal (Excl. VAT):</span>
+                          <span>AED {cartSubtotal.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>UAE VAT ({applyVat ? "5%" : "0%"}):</span>
+                          <span>AED {cartVat.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+                          <span>Grand Total (Incl. VAT):</span>
+                          <span className="text-blue-600">
+                            AED {cartGrandTotal.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={handleFinalizeInvoice}
+                        disabled={cart.length === 0}
+                        className="mt-5 w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-500 disabled:opacity-40"
+                      >
+                        Generate UAE Tax Invoice & Deduct Stock
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* PRINTABLE RECEIPT CARD AFTER GENERATING */}
+                  {lastInvoice && (
+                    <div className="rounded-2xl border-2 border-blue-600 bg-white p-6 shadow-md">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700">
+                            PAID TAX INVOICE
+                          </span>
+                          <h4 className="mt-1 text-lg font-bold">
+                            {lastInvoice.invoiceNo}
+                          </h4>
+                          <p className="text-xs text-slate-500">
+                            {lastInvoice.storeName} · {lastInvoice.date}
+                          </p>
+                          <p className="mt-1 text-xs">
+                            Customer: <strong>{lastInvoice.customerName}</strong>{" "}
+                            | TRN: {lastInvoice.customerTrn}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => window.print()}
+                          className="flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          <Printer size={14} /> Print Bill
+                        </button>
+                      </div>
+
+                      <div className="mt-4 border-t border-slate-200 pt-3 text-xs">
+                        {lastInvoice.items.map((it) => (
+                          <div
+                            key={it.item.id}
+                            className="flex justify-between py-1"
+                          >
+                            <span>
+                              {it.item.item_name} ({it.qty} {it.item.unit} × AED{" "}
+                              {it.unitPrice.toFixed(2)})
+                              {it.item.description && <p className="mt-1 text-xs text-slate-500">{it.item.description}</p>}
+                            </span>
+                            <span className="font-semibold">
+                              AED {(it.qty * it.unitPrice).toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                        <div className="mt-2 border-t border-slate-100 pt-2 text-right">
+                          <p>Subtotal: AED {lastInvoice.subtotal.toFixed(2)}</p>
+                          <p>VAT (5%): AED {lastInvoice.vat.toFixed(2)}</p>
+                          <p className="text-sm font-bold text-blue-600">
+                            Total Paid: AED {lastInvoice.grandTotal.toFixed(2)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 3. INVENTORY (RESPECTS PURCHASE & SELLING PRICE VISIBILITY) */}
+            {activeTab === "Inventory" && (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+                  <div>
+                    <h3 className="text-lg font-bold">
+                      Inventory ({currentStoreName})
+                    </h3>
+                    {canViewSellingPrice && (
+                      <p className="text-xs text-slate-500">
+                        Unsold Stock Value:{" "}
+                        <strong>AED {totalUnsoldValue.toLocaleString()}</strong>
+                      </p>
+                    )}
+                  </div>
+                  {canStockIn && (
+                    <button
+                      onClick={() => setActiveTab("Stock In")}
+                      className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      <Plus size={14} /> Add / Restock
+                    </button>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3">SKU</th>
+                        <th className="px-4 py-3">Material</th>
+                        <th className="px-4 py-3">Available Stock</th>
+                        {canViewLandedCost && (
+                          <>
+                            <th className="px-4 py-3">Purchase Cost</th>
+                            <th className="px-4 py-3">Transp. + Labor</th>
+                            <th className="px-4 py-3">Landed Cost</th>
+                          </>
+                        )}
+                        {canViewSellingPrice && (
+                          <>
+                            <th className="px-4 py-3">Selling Price</th>
+                            <th className="px-4 py-3">Unsold Value</th>
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {inventory.map((item) => {
+                        const landed =
+                          Number(item.base_cost) +
+                          Number(item.transport_cost) +
+                          Number(item.labor_cost);
+                        const unsold =
+                          Number(item.current_stock) * Number(item.sale_price);
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-4 py-3.5 text-slate-500">
+                              {item.sku}
+                            </td>
+                            <td className="px-4 py-3.5 font-medium">
+                              {item.item_name}
+                              {item.description && <p className="mt-1 max-w-xs text-xs font-normal text-slate-500">{item.description}</p>}
+                            </td>
+                            <td className="px-4 py-3.5 font-semibold">
+                              {item.current_stock} {item.unit}
+                            </td>
+                            {canViewLandedCost && (
+                              <>
+                                <td className="px-4 py-3.5">
+                                  AED {Number(item.base_cost).toFixed(2)}
+                                </td>
+                                <td className="px-4 py-3.5">
+                                  AED{" "}
+                                  {(
+                                    Number(item.transport_cost) +
+                                    Number(item.labor_cost)
+                                  ).toFixed(2)}
+                                </td>
+                                <td className="px-4 py-3.5 font-medium text-amber-700">
+                                  AED {landed.toFixed(2)}
+                                </td>
+                              </>
+                            )}
+                            {canViewSellingPrice && (
+                              <>
+                                <td className="px-4 py-3.5 font-medium text-blue-600">
+                                  AED {Number(item.sale_price).toFixed(2)}
+                                </td>
+                                <td className="px-4 py-3.5 font-bold">
+                                  AED {unsold.toLocaleString()}
+                                </td>
+                              </>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 4. STOCK IN */}
+            {activeTab === "Stock In" && canStockIn && (
+              <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 className="text-lg font-bold">
+                  Stock In & Purchase Entry ({currentStoreName})
+                </h3>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStockMode("EXISTING")}
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold ${
+                      stockMode === "EXISTING"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    Restock Existing Item
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStockMode("NEW")}
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold ${
+                      stockMode === "NEW"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    Add New Material
+                  </button>
+                </div>
+
+                <form onSubmit={handleStockIn} className="mt-5 space-y-4">
+                  {stockMode === "EXISTING" ? (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Select Material
+                      </label>
+                      <select
+                        value={selectedItemId}
+                        onChange={(e) => setSelectedItemId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      >
+                        {inventory.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.item_name} ({item.sku}) - Current:{" "}
+                            {item.current_stock} {item.unit}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          SKU Code
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newSku}
+                          onChange={(e) => setNewSku(e.target.value)}
+                          placeholder="BLK-001"
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-600">
+                          Material Name
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newItemName}
+                          onChange={(e) => setNewItemName(e.target.value)}
+                          placeholder="Concrete Hollow Block 8-inch"
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Unit
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newUnit}
+                          onChange={(e) => setNewUnit(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Low Stock Alert
+                        </label>
+                        <input
+                          type="number"
+                          value={minAlertQty}
+                          onChange={(e) => setMinAlertQty(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {stockMode === "NEW" && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">Product Description</label>
+                      <textarea
+                        value={newItemDescription}
+                        onChange={(e) => setNewItemDescription(e.target.value)}
+                        maxLength={500}
+                        rows={2}
+                        placeholder="Material grade, size, brand, specification or other useful details"
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Quantity Received
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={stockQty}
+                        onChange={(e) => setStockQty(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Supplier Name
+                      </label>
+                      <input
+                        type="text"
+                        value={supplierName}
+                        onChange={(e) => setSupplierName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Purchase Cost
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={baseCost}
+                        onChange={(e) => setBaseCost(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Transport
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={transportCost}
+                        onChange={(e) => setTransportCost(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Labor
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={laborCost}
+                        onChange={(e) => setLaborCost(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Selling Price
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={salePrice}
+                        onChange={(e) => setSalePrice(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                  >
+                    Save Stock In Entry
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* 5. EMPLOYEES & HRMS */}
+            {activeTab === "Employees & HRMS" && canHrmsRent && (
+              <div className="grid gap-6 lg:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h3 className="text-lg font-bold">
+                    Log Salary, Rent & Expenses
+                  </h3>
+                  <form onSubmit={handleAddExpense} className="mt-4 space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Category
+                      </label>
+                      <select
+                        value={expCategory}
+                        onChange={(e) => setExpCategory(e.target.value as any)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      >
+                        <option value="SALARY">Staff Salary</option>
+                        <option value="RENT">Monthly Shop Rent</option>
+                        <option value="TRANSPORT">Vehicle / Transport</option>
+                        <option value="UTILITY">FEWA / Electricity / Water</option>
+                        <option value="OTHER">Other Operational Cost</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Title / Description
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={expTitle}
+                        onChange={(e) => setExpTitle(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600">
+                        Staff Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={expStaffName}
+                        onChange={(e) => setExpStaffName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Amount (AED)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          value={expAmount}
+                          onChange={(e) => setExpAmount(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600">
+                          Date
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={expDate}
+                          onChange={(e) => setExpDate(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full rounded-lg bg-slate-900 py-2.5 text-sm font-semibold text-white"
+                    >
+                      Save Expense
+                    </button>
+                  </form>
+                </div>
+
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
+                  <div className="border-b border-slate-200 px-5 py-4">
+                    <h3 className="font-semibold">
+                      Expenses & Payroll ({currentStoreName})
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-5 py-3">Date</th>
+                          <th className="px-5 py-3">Category</th>
+                          <th className="px-5 py-3">Title</th>
+                          <th className="px-5 py-3">Staff</th>
+                          <th className="px-5 py-3">Amount (AED)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {expenses.map((exp) => (
+                          <tr key={exp.id}>
+                            <td className="px-5 py-3.5 text-xs text-slate-500">
+                              {exp.expense_date}
+                            </td>
+                            <td className="px-5 py-3.5">{exp.category}</td>
+                            <td className="px-5 py-3.5 font-medium">
+                              {exp.title}
+                            </td>
+                            <td className="px-5 py-3.5 text-slate-500">
+                              {exp.staff_name || "—"}
+                            </td>
+                            <td className="px-5 py-3.5 font-bold text-red-600">
+                              AED {Number(exp.amount).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 6. BRANCHES */}
+            {activeTab === "Branches" && canManageBranches && (
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h3 className="text-lg font-bold">UAE Branches</h3>
+                  <div className="mt-4 space-y-3">
+                    {stores.map((store) => (
+                      <div
+                        key={store.id}
+                        className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-4"
+                      >
+                        <div>
+                          <p className="font-semibold">{store.name}</p>
+                          <p className="text-xs text-slate-500">
+                            {store.location} · {store.currency}
+                          </p>
+                        </div>
+                        {store.is_hq && (
+                          <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-medium text-blue-700">
+                            Main HQ
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h3 className="text-lg font-bold">Add New Branch</h3>
+                  <form onSubmit={handleAddBranch} className="mt-4 space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500">
+                        Branch Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newBranchName}
+                        onChange={(e) => setNewBranchName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500">
+                        Location
+                      </label>
+                      <input
+                        type="text"
+                        value={newBranchLocation}
+                        onChange={(e) => setNewBranchLocation(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white"
+                    >
+                      <Plus size={16} /> Create Branch
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* 7. ADMIN & PERMISSIONS (SHARED ADMIN POWER + FIELD VISIBILITY) */}
+            {activeTab === "Admin & Permissions" && canManageUsers && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 className="text-lg font-bold">
+                  Admin Control: Verification, Branch Lock, Price Visibility &
+                  Shared Admin Power
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Unverified users only see stock quantities. Once verified,
+                  choose which branch they can view and toggle whether they can
+                  see Purchase Price, Selling Price, Billing, Stores, or share
+                  Admin Power.
+                </p>
+
+                <div className="mt-6 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-3">User</th>
+                        <th className="px-3 py-3">Status</th>
+                        <th className="px-3 py-3">Role</th>
+                        <th className="px-3 py-3">Branch Access</th>
+                        <th className="px-2 py-3 text-center">Purchase Cost</th>
+                        <th className="px-2 py-3 text-center">Selling Price</th>
+                        <th className="px-2 py-3 text-center">Billing</th>
+                        <th className="px-2 py-3 text-center">Stock In</th>
+                        <th className="px-2 py-3 text-center">HRMS/Rent</th>
+                        <th className="px-2 py-3 text-center">Stores</th>
                         <th className="px-2 py-3 text-center">
                           Share Admin
                         </th>
@@ -114,8 +2010,3 @@
     </main>
   );
 }
-
-
-
-
-
