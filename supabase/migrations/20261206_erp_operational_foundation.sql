@@ -23,9 +23,9 @@ set search_path = pg_catalog, public as $$
    public.is_primary_owner()
    or exists(select 1 from public.profiles p
      where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN')
-       and (p.assigned_store_id=p_store_id or exists(
-         select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id
-       )))
+       and (p.assigned_store_id=p_store_id
+         or exists(select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id)
+         or exists(select 1 from public.user_store_permissions u where u.user_id=p.id and u.store_id=p_store_id)))
    or exists(select 1 from public.profiles p where p.id=auth.uid()
      and p.role='STAFF' and p.assigned_store_id=p_store_id)
  );
@@ -415,9 +415,9 @@ as $fn$
   public.is_primary_owner()
   or exists(select 1 from public.profiles p
     where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN')
-     and (p.assigned_store_id=p_store_id or exists(
-      select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id
-     )))
+     and (p.assigned_store_id=p_store_id
+       or exists(select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id)
+       or exists(select 1 from public.user_store_permissions u where u.user_id=p.id and u.store_id=p_store_id)))
   or exists(select 1 from public.profiles p where p.id=auth.uid()
     and p.role='STAFF' and p.assigned_store_id=p_store_id)
  );
