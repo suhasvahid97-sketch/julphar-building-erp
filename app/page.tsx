@@ -125,6 +125,7 @@ export default function Home() {
   const [transactions, setTransactions] = useState<StockTransaction[]>([]);
   const [expenses, setExpenses] = useState<ExpenseHrmsItem[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
+  const [invoiceSaving, setInvoiceSaving] = useState(false);
 
   // Multi-Item UAE VAT Billing State
   const [selectedBillItemId, setSelectedBillItemId] = useState("");
@@ -427,11 +428,13 @@ export default function Home() {
 
   // Finalize UAE Tax Invoice
   async function handleFinalizeInvoice() {
+    if (invoiceSaving) return;
     if (cart.length === 0) return notify("Add at least one item to the bill");
     if (!selectedStoreId) return notify("Select a branch before billing");
     const subtotal = cart.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
     const vat = subtotal * 0.05;
     const grandTotal = subtotal + vat;
+    setInvoiceSaving(true);
     const { data: invoiceId, error } = await supabase.rpc("create_sales_invoice", {
       p_store_id: selectedStoreId,
       p_customer_name: customerName.trim() || "Walk-in Customer",
@@ -441,8 +444,8 @@ export default function Home() {
       p_items: cart.map((line) => ({ inventory_id: line.item.id, quantity: line.qty, unit_sale_price: line.unitPrice })),
       p_notes: "Created through Julfar ERP",
     });
-    if (error) return notify(`Billing failed: ${error.message}`);
-    if (!invoiceId) return notify("Invoice was not created. No invoice ID was returned.");
+    if (error) { setInvoiceSaving(false); return notify(`Billing failed: ${error.message}`); }
+    if (!invoiceId) { setInvoiceSaving(false); return notify("Invoice was not created. No invoice ID was returned."); }
     const activeStore = stores.find((store) => store.id === selectedStoreId);
     const invoiceNo = `INV-${String(invoiceId).slice(0, 8).toUpperCase()}`;
     setLastInvoice({
@@ -460,6 +463,7 @@ export default function Home() {
     setCustomerTrn("");
     notify(`Tax invoice ${invoiceNo} created successfully.`);
     await fetchAllData();
+    setInvoiceSaving(false);
   }
 
   async function handleStockIn(e: React.FormEvent) {
@@ -1329,10 +1333,10 @@ export default function Home() {
 
                       <button
                         onClick={handleFinalizeInvoice}
-                        disabled={cart.length === 0}
+                        disabled={cart.length === 0 || invoiceSaving}
                         className="mt-5 w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-500 disabled:opacity-40"
                       >
-                        Generate UAE Tax Invoice & Deduct Stock
+                        {invoiceSaving ? "Creating Invoice..." : "Generate UAE Tax Invoice & Deduct Stock"}
                       </button>
                     </div>
                   </div>
@@ -1343,7 +1347,7 @@ export default function Home() {
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700">
-                            PAID TAX INVOICE
+                            TAX INVOICE
                           </span>
                           <h4 className="mt-1 text-lg font-bold">
                             {lastInvoice.invoiceNo}
