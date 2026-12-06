@@ -21,8 +21,11 @@ set search_path = pg_catalog, public as $$
  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_verified and p.is_active)
  and (
    public.is_primary_owner()
-   or exists(select 1 from public.profiles p join public.admin_store_access a on a.user_id=p.id
-     where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN') and a.store_id=p_store_id)
+   or exists(select 1 from public.profiles p
+     where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN')
+       and (p.assigned_store_id=p_store_id or exists(
+         select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id
+       )))
    or exists(select 1 from public.profiles p where p.id=auth.uid()
      and p.role='STAFF' and p.assigned_store_id=p_store_id)
  );
@@ -34,7 +37,39 @@ set search_path = pg_catalog, public as $$
    public.is_primary_owner()
    or (
      exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN'))
-     and exists(select 1 from public.admin_permissions a where a.user_id=auth.uid() and a.permission_key=p_permission_key)
+     and (
+       exists(select 1 from public.admin_permissions a where a.user_id=auth.uid() and a.permission_key=p_permission_key)
+       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='SUB_ADMIN'
+         and case p_permission_key
+          when 'dashboard_view' then p.perm_view_dashboard
+          when 'billing_view' then p.perm_billing
+          when 'billing_manage' then p.perm_billing
+          when 'stock_in' then p.perm_stock_in
+          when 'inventory_view' then p.perm_view_dashboard
+          when 'inventory_manage' then p.perm_stock_in
+          when 'landed_cost_view' then p.perm_view_landed_cost
+          when 'selling_price_view' then p.perm_view_selling_price
+          when 'hrms_view' then p.perm_hrms_rent
+          when 'employees_view' then p.perm_hrms_rent
+          when 'attendance_view' then p.perm_hrms_rent
+          when 'leave_view' then p.perm_hrms_rent
+          when 'tasks_view' then p.perm_hrms_rent
+          when 'tasks_manage' then p.perm_manage_users
+          when 'employees_manage' then p.perm_manage_users
+          when 'attendance_manage' then p.perm_manage_users
+          when 'leave_approve' then p.perm_manage_users
+          when 'shifts_manage' then p.perm_manage_users
+          when 'pricing_view' then p.perm_view_selling_price
+          when 'pricing_manage' then p.perm_manage_users
+          when 'documents_view' then p.perm_manage_users
+          when 'documents_manage' then p.perm_manage_users
+          when 'branches_view' then p.perm_view_dashboard
+          when 'branches_manage' then p.perm_manage_branches
+          when 'staff_manage' then p.perm_manage_users
+          when 'audit_logs_view' then p.perm_audit_logs
+          else false
+         end)
+     )
    )
    or exists(select 1 from public.user_store_permissions u
      where u.user_id=auth.uid() and u.store_id=p_store_id and u.permission_key=p_permission_key)
@@ -292,8 +327,11 @@ as $fn$
  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_verified=true and p.is_active=true)
  and (
   public.is_primary_owner()
-  or exists(select 1 from public.profiles p join public.admin_store_access a on a.user_id=p.id
-    where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN') and a.store_id=p_store_id)
+  or exists(select 1 from public.profiles p
+    where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN')
+     and (p.assigned_store_id=p_store_id or exists(
+      select 1 from public.admin_store_access a where a.user_id=p.id and a.store_id=p_store_id
+     )))
   or exists(select 1 from public.profiles p where p.id=auth.uid()
     and p.role='STAFF' and p.assigned_store_id=p_store_id)
  );
