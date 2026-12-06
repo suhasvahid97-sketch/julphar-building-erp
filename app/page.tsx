@@ -136,7 +136,7 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
-    const keys = ["dashboard_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
+    const keys = ["dashboard_view","billing_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
     if (!session?.user?.id || !selectedStoreId) { setDelegatedPermissions({}); return; }
     Promise.all(keys.map(async (key) => {
       const { data, error } = await supabase.rpc("jbm_has_permission", { p_store_id: selectedStoreId, p_permission_key: key });
@@ -822,6 +822,7 @@ export default function Home() {
   const canViewLandedCost = isMainAdmin || delegatedPermissions.landed_cost_view === true || Boolean(currentUserProfile?.perm_view_landed_cost);
   const canViewSellingPrice = isMainAdmin || delegatedPermissions.selling_price_view === true || Boolean(currentUserProfile?.perm_view_selling_price);
   const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || Boolean(currentUserProfile?.perm_billing);
+  const canViewBilling = canBilling || delegatedPermissions.billing_view === true;
   const canApplyDiscount = isMainAdmin || (delegatedPermissions.billing_discount_apply === true && delegatedPermissions.billing_discount_approve === true);
   const canManageDocuments = isMainAdmin || delegatedPermissions.documents_manage === true;
   const canViewDocuments = isMainAdmin || delegatedPermissions.documents_view === true || canManageDocuments;
@@ -832,7 +833,7 @@ export default function Home() {
 
   const visibleMenu = [
     { name: "Dashboard", icon: LayoutDashboard, allowed: true },
-    { name: "Billing", icon: Receipt, allowed: canBilling },
+    { name: "Billing", icon: Receipt, allowed: canViewBilling },
     { name: "Inventory", icon: Boxes, allowed: true },
     { name: "Stock In", icon: Truck, allowed: canStockIn },
     { name: "Price Management", icon: Wallet, allowed: canViewSellingPrice || isMainAdmin },
@@ -1159,8 +1160,9 @@ export default function Home() {
             )}
 
             {/* 2. UAE 5% VAT BILLING & TAX INVOICE */}
-            {activeTab === "Billing" && canBilling && (
+            {activeTab === "Billing" && canViewBilling && (
               <>
+{canBilling && (
               <div className="grid gap-6 xl:grid-cols-12">
                 {/* LEFT: ADD ITEMS TO INVOICE */}
                 <div className="space-y-6 xl:col-span-5">
@@ -1369,9 +1371,9 @@ export default function Home() {
                           <span>AED {cartSubtotal.toFixed(2)}</span>
                         </div>
                         <div className="mb-3 space-y-2 rounded-lg border border-slate-200 p-3">
-                          <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
+                          {canApplyDiscount && <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
                             <input type="number" min="0" max={cartGrossSubtotal} step="0.01" value={billDiscount} onChange={(e) => setBillDiscount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-                          </label>
+                          </label>}
                           {requestedDiscount > 0 && <label className="block text-xs font-semibold text-slate-600">Discount reason (required)
                             <input value={billDiscountReason} onChange={(e) => setBillDiscountReason(e.target.value)} placeholder="Reason and customer approval reference" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                           </label>}
@@ -1458,7 +1460,9 @@ export default function Home() {
                   )}
                 </div>
               </div>
-              <BillingPaymentsWorkspace storeId={selectedStoreId} />
+              )}
+              {!canBilling && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">You have read-only billing access. Invoice creation and payment collection require billing management permission.</p>}
+              <BillingPaymentsWorkspace storeId={selectedStoreId} canManage={canBilling} />
               </>
             )}
 
