@@ -11,6 +11,7 @@ type Employee = {
   employment_status: string;
   profile_id: string | null;
 };
+type ProfileOption = { id: string; full_name: string; email: string; };
 type Task = {
   id: string;
   task_number: string;
@@ -45,6 +46,10 @@ const roleOptions = ["SALES", "BILLING", "STOCK_IN", "WAREHOUSE", "DRIVER", "CLE
 
 export default function OperationsWorkspace({ storeId, profileId }: { storeId: string; profileId: string }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [profileOptions, setProfileOptions] = useState<ProfileOption[]>([]);
+  const [canManageEmployees, setCanManageEmployees] = useState(false);
+  const [canManageTasks, setCanManageTasks] = useState(false);
+  const [canApproveLeave, setCanApproveLeave] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [leave, setLeave] = useState<Leave[]>([]);
@@ -72,18 +77,26 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
     if (!storeId) return;
     setLoading(true);
     setError("");
-    const [e, t, a, l] = await Promise.all([
+    const [e, t, a, l, p, empPerm, taskPerm, leavePerm] = await Promise.all([
       supabase.from("employees").select("id,employee_code,full_name,job_role,employment_status,profile_id").eq("store_id", storeId).order("full_name"),
       supabase.from("operational_tasks").select("id,task_number,task_type,title,assigned_employee_id,status,scheduled_for,destination,cost_aed").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100),
       supabase.from("employee_attendance").select("id,employee_id,work_date,check_in_at,check_out_at,attendance_status").eq("store_id", storeId).eq("work_date", new Date().toISOString().slice(0, 10)).order("created_at", { ascending: false }),
       supabase.from("employee_leave_requests").select("id,employee_id,leave_type,start_date,end_date,status,reason").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("profiles").select("id,full_name,email").eq("assigned_store_id", storeId).order("full_name"),
+      supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "employees_manage" }),
+      supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "tasks_manage" }),
+      supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "leave_approve" }),
     ]);
-    const firstError = e.error || t.error || a.error || l.error;
+    const firstError = e.error || t.error || a.error || l.error || p.error || empPerm.error || taskPerm.error || leavePerm.error;
     if (firstError) setError(firstError.message);
     setEmployees((e.data || []) as Employee[]);
     setTasks((t.data || []) as Task[]);
     setAttendance((a.data || []) as Attendance[]);
     setLeave((l.data || []) as Leave[]);
+    setProfileOptions((p.data || []) as ProfileOption[]);
+    setCanManageEmployees(empPerm.data === true);
+    setCanManageTasks(taskPerm.data === true);
+    setCanApproveLeave(leavePerm.data === true);
     if (!leaveEmployee && e.data?.[0]) setLeaveEmployee(e.data[0].id);
     if (!taskAssignee && e.data?.[0]) setTaskAssignee(e.data[0].id);
     setLoading(false);
@@ -163,7 +176,7 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
     else { setNotice(`Leave request ${status.toLowerCase()}.`); await load(); }
   }
 
-  const today = new Date().toISOString().slice(0,10);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const myEmployee = employees.find((employee) => employee.profile_id === profileId);
   const myTasks = tasks.filter((task) => task.assigned_employee_id === myEmployee?.id);
   const todayAttendance = attendance.find((row) => row.employee_id === myEmployee?.id);
@@ -196,9 +209,9 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
               <h4 className="font-semibold">Add employee</h4>
               <div className="grid gap-3 sm:grid-cols-2"><input className={field} placeholder="Employee code" value={code} onChange={e=>setCode(e.target.value)} required/><input className={field} placeholder="Full name" value={name} onChange={e=>setName(e.target.value)} required/></div>
               <div className="grid gap-3 sm:grid-cols-2"><select className={field} value={job} onChange={e=>setJob(e.target.value)}>{roleOptions.map(r=><option key={r}>{r}</option>)}</select><input className={field} placeholder="Phone" value={phone} onChange={e=>setPhone(e.target.value)}/></div>
-              <select className={field} value={employeeLink} onChange={e=>setEmployeeLink(e.target.value)}><option value="">No ERP login linked</option>{/* existing profiles are not loaded in this workspace */}</select>
+              <select className={field} value={employeeLink} onChange={e=>setEmployeeLink(e.target.value)}><option value="">No ERP login linked</option>{profileOptions.map(p=><option key={p.id} value={p.id}>{p.full_name} · {p.email}</option>)}</select>
               <p className="text-xs text-slate-500">Link an ERP login later from Admin & Permissions. Job role does not automatically grant system permissions.</p>
-              <button disabled={saving} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Save employee</button>
+              <button disabled={saving || !canManageEmployees} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{canManageEmployees ? "Save employee" : "Employee management permission required"}</button>
             </form>
 
             <form onSubmit={addTask} className="space-y-3 rounded-xl border bg-white p-5">
@@ -206,7 +219,7 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
               <div className="grid gap-3 sm:grid-cols-2"><select className={field} value={taskType} onChange={e=>setTaskType(e.target.value)}><option value="DELIVERY">Delivery</option><option value="TRANSPORT">Transport</option><option value="CLEANING">Cleaning</option><option value="MAINTENANCE">Maintenance</option><option value="LOADING">Loading</option><option value="OTHER">Other</option></select><select className={field} value={taskAssignee} onChange={e=>setTaskAssignee(e.target.value)}><option value="">Unassigned</option>{employees.map(e=><option key={e.id} value={e.id}>{e.full_name} · {e.job_role}</option>)}</select></div>
               <input className={field} placeholder="Task title / customer reference" value={taskTitle} onChange={e=>setTaskTitle(e.target.value)} required/>
               <div className="grid gap-3 sm:grid-cols-2"><input className={field} placeholder="Destination / location" value={taskDestination} onChange={e=>setTaskDestination(e.target.value)}/><input className={field} type="number" min="0" step="0.01" placeholder="Cost (AED)" value={taskCost} onChange={e=>setTaskCost(e.target.value)}/></div>
-              <button disabled={saving} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Create task</button>
+              <button disabled={saving || !canManageTasks} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{canManageTasks ? "Create task" : "Task management permission required"}</button>
             </form>
           </div>
 
@@ -226,7 +239,7 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
               <input className={field} placeholder="Reason" value={leaveReason} onChange={e=>setLeaveReason(e.target.value)}/>
               <button disabled={saving} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Submit leave</button>
             </form>
-            <div className="rounded-xl border bg-white p-5"><h4 className="font-semibold">Leave requests</h4><div className="mt-3 space-y-2">{leave.map(item=><div key={item.id} className="rounded-lg border p-3 text-sm"><div className="flex justify-between"><strong>{employees.find(e=>e.id===item.employee_id)?.full_name || "Employee"}</strong><span>{item.status}</span></div><p className="text-xs text-slate-500">{item.leave_type} · {item.start_date} to {item.end_date}</p>{item.reason && <p className="mt-1 text-xs">{item.reason}</p>}{item.status==="PENDING" && <div className="mt-2 flex gap-2"><button onClick={()=>void reviewLeave(item.id,"APPROVED")} className="rounded bg-emerald-600 px-2 py-1 text-xs text-white">Approve</button><button onClick={()=>void reviewLeave(item.id,"REJECTED")} className="rounded border px-2 py-1 text-xs">Reject</button></div>}</div>)}{!leave.length && <p className="text-sm text-slate-500">No leave requests.</p>}</div></div>
+            <div className="rounded-xl border bg-white p-5"><h4 className="font-semibold">Leave requests</h4><div className="mt-3 space-y-2">{leave.map(item=><div key={item.id} className="rounded-lg border p-3 text-sm"><div className="flex justify-between"><strong>{employees.find(e=>e.id===item.employee_id)?.full_name || "Employee"}</strong><span>{item.status}</span></div><p className="text-xs text-slate-500">{item.leave_type} · {item.start_date} to {item.end_date}</p>{item.reason && <p className="mt-1 text-xs">{item.reason}</p>}{canApproveLeave && item.status==="PENDING" && <div className="mt-2 flex gap-2"><button onClick={()=>void reviewLeave(item.id,"APPROVED")} className="rounded bg-emerald-600 px-2 py-1 text-xs text-white">Approve</button><button onClick={()=>void reviewLeave(item.id,"REJECTED")} className="rounded border px-2 py-1 text-xs">Reject</button></div>}</div>)}{!leave.length && <p className="text-sm text-slate-500">No leave requests.</p>}</div></div>
           </div>
         </>
       )}
