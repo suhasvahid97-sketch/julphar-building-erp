@@ -805,7 +805,7 @@ export default function Home() {
 
   // Cart totals
   const cartSubtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
-  const cartVat = applyVat ? cartSubtotal * 0.05 : 0;
+  const cartVat = cartSubtotal * 0.05;
   const cartGrandTotal = cartSubtotal + cartVat;
 
   return (
@@ -1237,7 +1237,7 @@ export default function Home() {
                         <tbody className="divide-y divide-slate-100">
                           {cart.map((line) => {
                             const lineSub = line.qty * line.unitPrice;
-                            const lineVat = applyVat ? lineSub * 0.05 : 0;
+                            const lineVat = lineSub * 0.05;
                             return (
                               <tr key={line.item.id}>
                                 <td className="px-3 py-3 font-medium">
@@ -1293,7 +1293,7 @@ export default function Home() {
                           <span>AED {cartSubtotal.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between text-slate-600">
-                          <span>UAE VAT ({applyVat ? "5%" : "0%"}):</span>
+                          <span>UAE VAT (5%):</span>
                           <span>AED {cartVat.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
