@@ -274,7 +274,7 @@ export default function Home() {
 
     setCurrentUserProfile(me);
     const effectiveStoreId =
-      me.role !== "MAIN_ADMIN" && me.assigned_store_id
+      me.role === "STAFF" && me.assigned_store_id
         ? me.assigned_store_id
         : selectedStoreId;
 
@@ -821,7 +821,10 @@ export default function Home() {
   const isMainAdmin = currentUserProfile?.role === "MAIN_ADMIN" && isMasterOwner;
   const canViewLandedCost = isMainAdmin || delegatedPermissions.landed_cost_view === true || Boolean(currentUserProfile?.perm_view_landed_cost);
   const canViewSellingPrice = isMainAdmin || delegatedPermissions.selling_price_view === true || Boolean(currentUserProfile?.perm_view_selling_price);
-  const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || delegatedPermissions.billing_view === true || Boolean(currentUserProfile?.perm_billing);
+  const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || Boolean(currentUserProfile?.perm_billing);
+  const canApplyDiscount = isMainAdmin || (delegatedPermissions.billing_discount_apply === true && delegatedPermissions.billing_discount_approve === true);
+  const canManageDocuments = isMainAdmin || delegatedPermissions.documents_manage === true;
+  const canViewDocuments = isMainAdmin || delegatedPermissions.documents_view === true || canManageDocuments;
   const canStockIn = isMainAdmin || delegatedPermissions.stock_in === true || Boolean(currentUserProfile?.perm_stock_in);
   const canHrmsRent = isMainAdmin || delegatedPermissions.hrms_view === true || delegatedPermissions.employees_view === true || Boolean(currentUserProfile?.perm_hrms_rent);
   const canManageBranches = isMainAdmin || delegatedPermissions.branches_manage === true || Boolean(currentUserProfile?.perm_manage_branches);
@@ -834,7 +837,7 @@ export default function Home() {
     { name: "Stock In", icon: Truck, allowed: canStockIn },
     { name: "Price Management", icon: Wallet, allowed: canViewSellingPrice || isMainAdmin },
     { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent || isMainAdmin },
-    { name: "Documents", icon: Package, allowed: isMainAdmin || canManageUsers },
+    { name: "Documents", icon: Package, allowed: canViewDocuments },
     { name: "Branches", icon: Store, allowed: canManageBranches },
     { name: "Admin & Permissions", icon: ShieldCheck, allowed: canManageUsers },
   ].filter((m) => m.allowed);
@@ -961,7 +964,7 @@ export default function Home() {
               {/* Branch Switcher (Locked if admin assigned a specific branch to non-MAIN_ADMIN) */}
               <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                 <Store size={16} className="text-blue-600" />
-                {isMainAdmin || !currentUserProfile?.assigned_store_id ? (
+                {isMasterOwner || currentUserProfile?.role === "MAIN_ADMIN" || currentUserProfile?.role === "SUB_ADMIN" || !currentUserProfile?.assigned_store_id ? (
                   <select
                     value={selectedStoreId}
                     onChange={(e) => setSelectedStoreId(e.target.value)}
@@ -1906,7 +1909,7 @@ export default function Home() {
               </>
             )}
 
-            {activeTab === "Documents" && (isMainAdmin || canManageUsers) && (
+            {activeTab === "Documents" && canViewDocuments && (
               <DriveDocumentsWorkspace storeId={selectedStoreId} profileId={session.user.id} />
             )}
 
