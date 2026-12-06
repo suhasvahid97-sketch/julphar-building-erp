@@ -39,7 +39,7 @@ set search_path = pg_catalog, public as $$
      exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN'))
      and (
        exists(select 1 from public.admin_permissions a where a.user_id=auth.uid() and a.permission_key=p_permission_key)
-       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='SUB_ADMIN'
+       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('STAFF','SUB_ADMIN')
          and case p_permission_key
           when 'dashboard_view' then p.perm_view_dashboard
           when 'billing_view' then p.perm_billing
@@ -783,7 +783,7 @@ begin
     raise exception 'Staff management permission required.';
    end if;
   end if;
-  if OLD.role<>'MAIN_ADMIN' and NEW.role='MAIN_ADMIN' then
+  if NEW.role='MAIN_ADMIN' and NEW.is_active and (OLD.role<>'MAIN_ADMIN' or not OLD.is_active) then
    perform pg_advisory_xact_lock(8642048);
    select count(*) into v_admin_count from public.profiles
     where role='MAIN_ADMIN' and id<>v_owner and is_active=true;
