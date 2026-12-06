@@ -129,6 +129,9 @@ export default function Home() {
   const [expenses, setExpenses] = useState<ExpenseHrmsItem[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
   const [invoiceSaving, setInvoiceSaving] = useState(false);
+  const [isMasterOwner, setIsMasterOwner] = useState(false);
+
+  useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
 
   // Multi-Item UAE VAT Billing State
   const [selectedBillItemId, setSelectedBillItemId] = useState("");
@@ -1981,6 +1984,7 @@ export default function Home() {
                         <th className="px-2 py-3 text-center">
                           Share Admin
                         </th>
+                        <th className="px-2 py-3 text-center">Revoke Admin</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2018,6 +2022,8 @@ export default function Home() {
 
                           <td className="px-3 py-4">
                             <select
+                              disabled={!isMasterOwner || user.id === currentUserProfile?.id}
+                              title={isMasterOwner ? "Only the Master Owner may change roles" : "Only the Master Owner may change roles"}
                               value={user.role}
                               onChange={(e) =>
                                 updateUserProfile(user.id, {
@@ -2034,6 +2040,7 @@ export default function Home() {
 
                           <td className="px-3 py-4">
                             <select
+                              disabled={!isMasterOwner && user.role === "MAIN_ADMIN"}
                               value={user.assigned_store_id || ""}
                               onChange={(e) =>
                                 updateUserProfile(user.id, {
@@ -2075,6 +2082,7 @@ export default function Home() {
                               />
                             </td>
                           ))}
+                          <td className="px-2 py-4 text-center">{isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? <button onClick={async () => { if (!window.confirm("Revoke this Main Admin access now? Their account will be deactivated and branch/module grants removed.")) return; const { error } = await supabase.rpc("owner_revoke_main_admin", { p_user_id: user.id, p_reason: "Revoked by Master Owner from Admin & Permissions" }); if (error) notify("Revocation failed: " + error.message); else { notify("Main Admin access revoked."); fetchAllData(); } }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700">Revoke access</button> : "—"}</td>
                         </tr>
                       ))}
                     </tbody>
