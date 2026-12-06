@@ -1371,9 +1371,9 @@ export default function Home() {
                           <span>AED {cartSubtotal.toFixed(2)}</span>
                         </div>
                         <div className="mb-3 space-y-2 rounded-lg border border-slate-200 p-3">
-                          {canApplyDiscount && {canApplyDiscount ? <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
+                          {canApplyDiscount ? <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
                             <input type="number" min="0" max={cartGrossSubtotal} step="0.01" value={billDiscount} onChange={(e) => setBillDiscount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-                          </label> : <p className="text-xs text-slate-500">Discount entry requires separate apply and approval permissions.</p>}}
+                          </label> : <p className="text-xs text-slate-500">Discount entry requires separate apply and approval permissions.</p>}
                           {requestedDiscount > 0 && <label className="block text-xs font-semibold text-slate-600">Discount reason (required)
                             <input value={billDiscountReason} onChange={(e) => setBillDiscountReason(e.target.value)} placeholder="Reason and customer approval reference" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                           </label>}
