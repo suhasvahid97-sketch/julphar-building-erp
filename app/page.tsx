@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase";
 import BillingPaymentsWorkspace from "./components/BillingPaymentsWorkspace";
 import OperationsWorkspace from "./components/OperationsWorkspace";
 import DriveDocumentsWorkspace from "./components/DriveDocumentsWorkspace";
+import PricingWorkspace from "./components/PricingWorkspace";
 import {
   LayoutDashboard,
   Boxes,
@@ -806,6 +807,7 @@ export default function Home() {
     { name: "Billing", icon: Receipt, allowed: canBilling },
     { name: "Inventory", icon: Boxes, allowed: true },
     { name: "Stock In", icon: Truck, allowed: canStockIn },
+    { name: "Price Management", icon: Wallet, allowed: canViewSellingPrice || isMainAdmin },
     { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent || isMainAdmin },
     { name: "Documents", icon: Package, allowed: isMainAdmin || canManageUsers },
     { name: "Branches", icon: Store, allowed: canManageBranches },
@@ -1430,6 +1432,13 @@ export default function Home() {
               </div>
               <BillingPaymentsWorkspace storeId={selectedStoreId} />
               </>
+            )}
+
+            {activeTab === "Price Management" && (canViewSellingPrice || isMainAdmin) && (
+              <PricingWorkspace
+                storeId={selectedStoreId}
+                canManage={isMainAdmin || canManageUsers}
+              />
             )}
 
             {/* 3. INVENTORY (RESPECTS PURCHASE & SELLING PRICE VISIBILITY) */}
