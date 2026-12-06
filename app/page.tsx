@@ -1746,6 +1746,7 @@ export default function Home() {
 
             {/* 5. EMPLOYEES & HRMS */}
             {activeTab === "Employees & HRMS" && canHrmsRent && (
+              <>
               <div className="grid gap-6 lg:grid-cols-3">
                 <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                   <h3 className="text-lg font-bold">
@@ -1869,6 +1870,7 @@ export default function Home() {
                 <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                   <OperationsWorkspace storeId={selectedStoreId} profileId={session.user.id} />
                 </div>
+              </>
             )}
 
             {activeTab === "Documents" && (isMainAdmin || canManageUsers) && (
