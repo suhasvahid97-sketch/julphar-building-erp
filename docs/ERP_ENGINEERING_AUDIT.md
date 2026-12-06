@@ -9,25 +9,25 @@
 - Next.js App Router + TypeScript + Tailwind, Supabase JS client.
 - The restored UI is concentrated in `app/page.tsx` (~88.5 KB).
 - The page currently queries `stores`, `profiles`, `inventory`, `stock_transactions`, and `expenses_hrms`.
-- The current frontend calls `create_sales_invoice` and `record_stock_in` RPCs for invoice creation and stock-in.
+- The current frontend calls `create_sales_invoice` and `record_stock_in` RPCs for invoice creation and stock-in; the page does not call `record_sales_invoice_payment`.
 - The repair preview build reached Vercel READY. This is build evidence only, not evidence of correct live database behaviour.
-- The repository handover explicitly says that complete HRMS/payroll/attendance/leave, four-admin hierarchy, partner accounting, and acceptance tests are incomplete.
-- No Supabase connector is available in this development session. Live schema, RLS, triggers, RPC signatures and data cannot be verified directly here.
+- Live DB contains 24 public tables including invoices, payments, purchase orders, suppliers, partners/branch shares/partner ledger, reversals, admin permissions and audit logs. There are 2 stores, 3 profiles and 5 inventory records; invoice, payment, purchase, partner, movement and expense ledgers have no rows at audit time (estimated row counts).
+- Supabase live project `julfar-erp` (`ossqiczrjoiamsyanhnp`) is connected and `ACTIVE_HEALTHY`; the live schema, RLS policies, triggers, RPC signatures and estimated row counts were inspected read-only on 2026-12-06.
 
 ## 2. Confirmed gaps from source inspection
 
 | Area | Current evidence | Required completion |
 |---|---|---|
 | Application architecture | One large page component | Split into route/layout, feature modules, typed data access and reusable UI |
-| Billing | Invoice form + `create_sales_invoice` call | Verify RPC contract; payment ledger, partial/credit payments, customer balances, returns/voids, invoice search and print tests |
+| Billing | `sales_invoices`, `sales_invoice_items`, `sales_invoice_payments`; atomic `create_sales_invoice` and `record_sales_invoice_payment` RPCs exist. Frontend calls invoice RPC but not payment RPC | Add invoice list, payment collection, outstanding balance/ageing, receipt, returns/voids and acceptance tests |
 | Stock-in | Form + `record_stock_in` call | Verify migration and trigger on live schema; supplier/GRN history and cost recalculation |
 | Inventory | Branch-filtered inventory query and dashboard totals | SKU catalogue, stock adjustments, transfers, returns, damaged/reserved stock, reorder alerts, valuation and movement traceability |
 | Pricing | Selling price appears in inventory/billing | Price rules, minimum margin, discount authority, approvals and immutable price history |
-| HRMS | Expenses/payroll label and expense entry; no attendance workflow found | Employee records, attendance check-in/out, live availability, shifts, leave approvals, payroll, advances, deductions and overtime |
+| HRMS | `expenses_hrms` supports expense entries (SHOP_RENT, STAFF_SALARY, UTILITIES, OTHER); no attendance/employee/leave/shift/payroll schema found. UI only lists/logs expenses | Add employee master, attendance, availability, shift planning, leave and payroll workflows |
 | Branch control | Stores and assigned-store filtering exist | Validate all query/mutation boundaries, transfers and consolidated multi-branch reports |
-| Permissions | Profile flags and UI checks exist | Server/database enforcement for every operation; multi-admin hierarchy and permission tests |
+| Permissions | `system_ownership`, `admin_permissions`, `admin_store_access`, and owner grant/revoke functions exist. `has_module_access()` maps several STAFF capabilities broadly; `can_access_store()` omits SUB_ADMIN. Several SECURITY DEFINER helpers are executable by anon/PUBLIC | Correct mappings, verify all SECURITY DEFINER grants, implement a least-privilege capability matrix and tests |
 | Finance | Expense records and dashboard expense total | Cash/bank/payment reconciliation, receivables/payables, branch P&L and month-close |
-| Partners | No partner/profit-sharing implementation found | Partner capital accounts, ownership/share by branch, profit allocation and statements |
+| Partners | Live tables `partners`, `store_partners`, `partner_ledger` exist; frontend has no partner workflow | Build partner directory, branch share management, capital ledger, distributions and statements using existing tables |
 | Audit/reporting | Audit-log permission appears in profile type; limited audit evidence | Complete actor/action/before-after log and exportable date/branch reports |
 
 ## 3. Non-negotiable design and safety rules
@@ -78,16 +78,23 @@
 - Verify Vercel preview and Supabase policies/RPCs.
 - Owner acceptance before production merge or migration.
 
-## 5. Required owner-provided verification input
+## 5. Live Supabase findings (read-only audit, 2026-12-06)
 
-A read-only schema export is needed before changing database code. It should include:
-- table columns, types, defaults, primary/foreign/unique constraints;
-- indexes and triggers;
-- function definitions and signatures;
-- RLS enabled state and policy definitions;
-- enum definitions.
+- Project status: `ACTIVE_HEALTHY`, Postgres 17.12, region `ap-northeast-1`.
+- Tables inspected: 24 public tables. RLS is enabled on all listed public tables.
+- Existing security foundation: `system_ownership`, owner-controlled `owner_grant_admin_permission`, `owner_grant_admin_store` and corresponding revoke functions; profile trigger protects verification/activation and prevents self-administration.
+- `can_access_store()` does not include `SUB_ADMIN`; this must be corrected with a tested role contract before assigning branch admins.
+- `has_module_access()` maps staff `billing_view` and `billing_manage` to the same legacy flag, `stock_out` to billing, and `inventory_manage` to stock-in. This is too broad for least-privilege staff access.
+- The live `record_stock_in` and `create_sales_invoice` RPCs are `SECURITY DEFINER` and require authenticated users; `create_sales_invoice` validates verified status, store access and `billing_manage`, calculates 5% VAT server-side, locks inventory rows, and inserts stock OUT transactions through the stock trigger.
+- `record_sales_invoice_payment` exists and enforces verified status, branch access, billing_manage, positive payment, issued-invoice status and outstanding balance. The frontend currently does not expose it.
+- `handle_stock_transaction` is a BEFORE INSERT trigger and atomically updates stock and weighted-average costs for IN/OUT. Direct browser-side inventory updates must not duplicate that behaviour.
+- Some read-only helper functions (including `can_access_store`, `has_module_access`, `is_verified_user`, `get_my_role`) have EXECUTE available to `anon`/PUBLIC. The app's privileged write RPCs are not executable by anon. Review/adjust helper grants only after checking every dependency and intended PostgREST use.
+- The profile security trigger contains a designated owner UUID and older trigger helper `protect_profile_security_fields` that still blocks additional MAIN_ADMIN roles. There are two BEFORE triggers on profiles: inspect interaction/order before changing admin hierarchy.
+- HRMS-specific objects (attendance, employee, leave, shift, payroll, salary, price rules) were not found. `expenses_hrms` currently has only basic shop rent/salary/utilities/other expense rows.
+- Supabase advisors report missing covering indexes for multiple foreign keys and RLS init-plan/permissive-policy performance warnings. Address only after workload-aware review; do not drop existing indexes based only on unused-index warnings.
+- Estimated rows: stores 2; profiles 3; inventory 5; security_vault 4; core transaction ledgers, expenses, partner and purchase records currently estimated at 0.
 
-Do not include row data, user credentials, access tokens or service-role secrets. If exporting from Supabase is not practical, provide screenshots/text of the relevant SQL definitions in manageable sections.
+No live database migration or DDL has been applied in this audit.
 
 ## 6. Current release decision
 
