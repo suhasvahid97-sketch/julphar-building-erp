@@ -77,27 +77,38 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
     if (!storeId) return;
     setLoading(true);
     setError("");
-    const [e, t, a, l, p, empPerm, taskPerm, leavePerm] = await Promise.all([
+    const [e, t, a, l, empPerm, taskPerm, leavePerm] = await Promise.all([
       supabase.from("employees").select("id,employee_code,full_name,job_role,employment_status,profile_id").eq("store_id", storeId).order("full_name"),
       supabase.from("operational_tasks").select("id,task_number,task_type,title,assigned_employee_id,status,scheduled_for,destination,cost_aed").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100),
       supabase.from("employee_attendance").select("id,employee_id,work_date,check_in_at,check_out_at,attendance_status").eq("store_id", storeId).eq("work_date", new Date().toISOString().slice(0, 10)).order("created_at", { ascending: false }),
       supabase.from("employee_leave_requests").select("id,employee_id,leave_type,start_date,end_date,status,reason").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100),
-      supabase.from("profiles").select("id,full_name,email").eq("assigned_store_id", storeId).order("full_name"),
       supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "employees_manage" }),
       supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "tasks_manage" }),
       supabase.rpc("jbm_has_permission", { p_store_id: storeId, p_permission_key: "leave_approve" }),
     ]);
-    const firstError = e.error || t.error || a.error || l.error || p.error || empPerm.error || taskPerm.error || leavePerm.error;
+    const firstError = e.error || t.error || a.error || l.error || empPerm.error || taskPerm.error || leavePerm.error;
     if (firstError) setError(firstError.message);
     setEmployees((e.data || []) as Employee[]);
     setTasks((t.data || []) as Task[]);
     setAttendance((a.data || []) as Attendance[]);
     setLeave((l.data || []) as Leave[]);
-    setProfileOptions((p.data || []) as ProfileOption[]);
+    if (empPerm.data === true) {
+      const { data: profiles, error: profileError } = await supabase
+        .from("profiles")
+        .select("id,full_name,email")
+        .eq("assigned_store_id", storeId)
+        .order("full_name");
+      if (profileError) setError(profileError.message);
+      setProfileOptions((profiles || []) as ProfileOption[]);
+    } else {
+      setProfileOptions([]);
+    }
     setCanManageEmployees(empPerm.data === true);
     setCanManageTasks(taskPerm.data === true);
     setCanApproveLeave(leavePerm.data === true);
-    if (!leaveEmployee && e.data?.[0]) setLeaveEmployee(e.data[0].id);
+    const linkedEmployee = (e.data || []).find((employee) => employee.profile_id === profileId);
+    if (!canApproveLeave && linkedEmployee) setLeaveEmployee(linkedEmployee.id);
+    else if (!leaveEmployee && e.data?.[0]) setLeaveEmployee(e.data[0].id);
     if (!taskAssignee && e.data?.[0]) setTaskAssignee(e.data[0].id);
     setLoading(false);
   }, [storeId, leaveEmployee, taskAssignee]);
@@ -122,7 +133,7 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
     event.preventDefault();
     if (!taskTitle.trim()) return setError("Enter a task title.");
     setSaving(true); setError(""); setNotice("");
-    const serial = `OPS-${new Date().toISOString().slice(0,10).replaceAll("-","")}-${Math.random().toString(36).slice(2,7).toUpperCase()}`;
+    const serial = `OPS-${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).replaceAll("-","")}-${Math.random().toString(36).slice(2,7).toUpperCase()}`;
     const { data, error: insertError } = await supabase.from("operational_tasks").insert({
       store_id: storeId, task_number: serial, task_type: taskType, title: taskTitle.trim(),
       assigned_employee_id: taskAssignee || null, destination: taskDestination.trim() || null,
@@ -234,7 +245,7 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
           <div className="grid gap-5 xl:grid-cols-2">
             <form onSubmit={requestLeave} className="space-y-3 rounded-xl border bg-white p-5">
               <h4 className="font-semibold">Leave request</h4>
-              <select className={field} value={leaveEmployee} onChange={e=>setLeaveEmployee(e.target.value)}>{employees.map(e=><option key={e.id} value={e.id}>{e.full_name}</option>)}</select>
+              {canApproveLeave ? <select className={field} value={leaveEmployee} onChange={e=>setLeaveEmployee(e.target.value)}>{employees.map(e=><option key={e.id} value={e.id}>{e.full_name}</option>)}</select> : <div className={field+" bg-slate-50"}>{myEmployee?.full_name || "Your employee profile is not linked yet."}</div>}
               <div className="grid gap-3 sm:grid-cols-3"><select className={field} value={leaveType} onChange={e=>setLeaveType(e.target.value)}><option value="ANNUAL">Annual</option><option value="SICK">Sick</option><option value="EMERGENCY">Emergency</option><option value="UNPAID">Unpaid</option><option value="OTHER">Other</option></select><input className={field} type="date" value={leaveStart} onChange={e=>setLeaveStart(e.target.value)} required/><input className={field} type="date" value={leaveEnd} onChange={e=>setLeaveEnd(e.target.value)} required/></div>
               <input className={field} placeholder="Reason" value={leaveReason} onChange={e=>setLeaveReason(e.target.value)}/>
               <button disabled={saving} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Submit leave</button>
