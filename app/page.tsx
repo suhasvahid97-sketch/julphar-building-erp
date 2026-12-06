@@ -138,6 +138,8 @@ export default function Home() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerTrn, setCustomerTrn] = useState("");
+  const [billDiscount, setBillDiscount] = useState("0");
+  const [billDiscountReason, setBillDiscountReason] = useState("");
   const [lastInvoice, setLastInvoice] = useState<{
     invoiceNo: string;
     date: string;
@@ -147,6 +149,8 @@ export default function Home() {
     customerTrn: string;
     items: CartItem[];
     subtotal: number;
+    discount: number;
+    discountReason: string;
     vat: number;
     grandTotal: number;
   } | null>(null);
@@ -433,11 +437,15 @@ export default function Home() {
     if (invoiceSaving) return;
     if (cart.length === 0) return notify("Add at least one item to the bill");
     if (!selectedStoreId) return notify("Select a branch before billing");
-    const subtotal = cart.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
-    const vat = subtotal * 0.05;
+    const grossSubtotal = cart.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
+    const discount = Number(billDiscount || 0);
+    if (!Number.isFinite(discount) || discount < 0 || discount > grossSubtotal) return notify("Discount must be between zero and the invoice subtotal.");
+    if (discount > 0 && !billDiscountReason.trim()) return notify("Enter a reason for the discount.");
+    const subtotal = grossSubtotal - discount;
+    const vat = Math.round(subtotal * 0.05 * 100) / 100;
     const grandTotal = subtotal + vat;
     setInvoiceSaving(true);
-    const { data: invoiceId, error } = await supabase.rpc("create_sales_invoice", {
+    const invoiceArgs = {
       p_store_id: selectedStoreId,
       p_customer_name: customerName.trim() || "Walk-in Customer",
       p_customer_phone: customerPhone.trim() || null,
@@ -445,7 +453,10 @@ export default function Home() {
       p_customer_trn: customerTrn.trim() || null,
       p_items: cart.map((line) => ({ inventory_id: line.item.id, quantity: line.qty, unit_sale_price: line.unitPrice })),
       p_notes: "Created through Julfar ERP",
-    });
+    };
+    const { data: invoiceId, error } = discount > 0
+      ? await supabase.rpc("create_discounted_sales_invoice", { ...invoiceArgs, p_discount_amount: discount, p_discount_reason: billDiscountReason.trim() })
+      : await supabase.rpc("create_sales_invoice", invoiceArgs);
     if (error) { setInvoiceSaving(false); return notify(`Billing failed: ${error.message}`); }
     if (!invoiceId) { setInvoiceSaving(false); return notify("Invoice was not created. No invoice ID was returned."); }
     const activeStore = stores.find((store) => store.id === selectedStoreId);
@@ -456,13 +467,15 @@ export default function Home() {
       storeLocation: activeStore?.location || "Ras Al Khaimah, UAE",
       customerName: customerName.trim() || "Walk-in Customer",
       customerTrn: customerTrn.trim() || "N/A",
-      items: [...cart], subtotal, vat, grandTotal,
+      items: [...cart], subtotal, discount, discountReason: billDiscountReason.trim(), vat, grandTotal,
     });
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");
     setCustomerEmail("");
     setCustomerTrn("");
+    setBillDiscount("0");
+    setBillDiscountReason("");
     notify(`Tax invoice ${invoiceNo} created successfully.`);
     await fetchAllData();
     setInvoiceSaving(false);
@@ -834,8 +847,10 @@ export default function Home() {
     "Ras Al Khaimah Main HQ";
 
   // Cart totals
-  const cartSubtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
-  const cartVat = cartSubtotal * 0.05;
+  const cartGrossSubtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
+  const requestedDiscount = Math.min(cartGrossSubtotal, Math.max(0, Number(billDiscount) || 0));
+  const cartSubtotal = cartGrossSubtotal - requestedDiscount;
+  const cartVat = Math.round(cartSubtotal * 0.05 * 100) / 100;
   const cartGrandTotal = cartSubtotal + cartVat;
 
   return (
@@ -1323,6 +1338,18 @@ export default function Home() {
                           <span>Taxable Subtotal (Excl. VAT):</span>
                           <span>AED {cartSubtotal.toFixed(2)}</span>
                         </div>
+                        <div className="mb-3 space-y-2 rounded-lg border border-slate-200 p-3">
+                          <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
+                            <input type="number" min="0" max={cartGrossSubtotal} step="0.01" value={billDiscount} onChange={(e) => setBillDiscount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                          </label>
+                          {requestedDiscount > 0 && <label className="block text-xs font-semibold text-slate-600">Discount reason (required)
+                            <input value={billDiscountReason} onChange={(e) => setBillDiscountReason(e.target.value)} placeholder="Reason and customer approval reference" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                          </label>}
+                          <p className="text-xs text-slate-500">Discount approval is enforced by the database. Final taxable amount and VAT are recalculated by the invoice function.</p>
+                        </div>
+                        <div className="flex justify-between text-slate-600"><span>Gross subtotal:</span><span>AED {cartGrossSubtotal.toFixed(2)}</span></div>
+                        <div className="flex justify-between text-slate-600"><span>Discount:</span><span>- AED {requestedDiscount.toFixed(2)}</span></div>
+                        <div className="flex justify-between text-slate-600"><span>Net taxable subtotal:</span><span>AED {cartSubtotal.toFixed(2)}</span></div>
                         <div className="flex justify-between text-slate-600">
                           <span>UAE VAT (5%):</span>
                           <span>AED {cartVat.toFixed(2)}</span>
@@ -1389,7 +1416,8 @@ export default function Home() {
                           </div>
                         ))}
                         <div className="mt-2 border-t border-slate-100 pt-2 text-right">
-                          <p>Subtotal: AED {lastInvoice.subtotal.toFixed(2)}</p>
+                          <p>Net subtotal: AED {lastInvoice.subtotal.toFixed(2)}</p>
+                          {lastInvoice.discount > 0 && <p>Discount: - AED {lastInvoice.discount.toFixed(2)} · {lastInvoice.discountReason}</p>}
                           <p>VAT (5%): AED {lastInvoice.vat.toFixed(2)}</p>
                           <p className="text-sm font-bold text-blue-600">
                             Total Paid: AED {lastInvoice.grandTotal.toFixed(2)}
