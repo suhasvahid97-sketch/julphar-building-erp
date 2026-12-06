@@ -358,7 +358,7 @@ returns void
 language plpgsql
 security definer
 set search_path = pg_catalog, public
-as $
+as $$
 declare
  v_task public.operational_tasks%rowtype;
  v_employee public.employees%rowtype;
@@ -396,7 +396,7 @@ begin
  insert into public.operational_task_events(task_id,event_type,note,created_by)
  values(p_task_id,p_new_status, nullif(trim(p_note),''),auth.uid());
 end;
-$;
+$$;
 revoke all on function public.jbm_update_assigned_task(uuid,text,text) from public, anon;
 grant execute on function public.jbm_update_assigned_task(uuid,text,text) to authenticated;
 
