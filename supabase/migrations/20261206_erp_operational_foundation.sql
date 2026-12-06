@@ -280,4 +280,230 @@ $;
 revoke all on function public.jbm_update_assigned_task(uuid,text,text) from public, anon;
 grant execute on function public.jbm_update_assigned_task(uuid,text,text) to authenticated;
 
+
+-- Bridge the existing profile permission flags into the new explicit,
+-- branch-scoped permission records. This is a one-time snapshot; later grants
+-- should be managed through the admin permission workflow.
+insert into public.user_store_permissions(user_id,store_id,permission_key,granted_by)
+select p.id, p.assigned_store_id, perm.permission_key, p.id
+from public.profiles p
+cross join lateral (
+ values
+ ('dashboard_view',p.perm_view_dashboard),
+ ('billing_view',p.perm_billing),
+ ('billing_manage',p.perm_billing),
+ ('billing_discount_apply',p.perm_billing),
+ ('billing_discount_approve',p.perm_billing),
+ ('stock_in',p.perm_stock_in),
+ ('inventory_view',p.perm_view_dashboard),
+ ('inventory_manage',p.perm_stock_in),
+ ('landed_cost_view',p.perm_view_landed_cost),
+ ('selling_price_view',p.perm_view_selling_price),
+ ('hrms_view',p.perm_hrms_rent),
+ ('expenses_manage',p.perm_hrms_rent),
+ ('employees_view',p.perm_hrms_rent),
+ ('employees_manage',p.perm_hrms_rent),
+ ('attendance_view',p.perm_hrms_rent),
+ ('attendance_manage',p.perm_hrms_rent),
+ ('leave_view',p.perm_hrms_rent),
+ ('leave_request',p.perm_hrms_rent),
+ ('leave_approve',p.perm_hrms_rent),
+ ('shifts_view',p.perm_hrms_rent),
+ ('shifts_manage',p.perm_hrms_rent),
+ ('tasks_view',p.perm_hrms_rent),
+ ('tasks_manage',p.perm_hrms_rent),
+ ('documents_view',p.perm_manage_users),
+ ('documents_manage',p.perm_manage_users),
+ ('branches_view',p.perm_view_dashboard),
+ ('branches_manage',p.perm_manage_branches),
+ ('staff_manage',p.perm_manage_users),
+ ('audit_logs_view',p.perm_audit_logs)
+) as perm(permission_key,enabled)
+where p.assigned_store_id is not null
+  and p.is_verified=true and p.is_active=true and p.role='STAFF'
+  and coalesce(perm.enabled,false)=true
+on conflict(user_id,store_id,permission_key) do nothing;
+
+-- Enforce employee/store consistency on attendance, leave, shifts and tasks.
+alter table public.employees add constraint employees_id_store_unique unique(id,store_id);
+alter table public.employee_attendance add constraint attendance_employee_store_fk
+ foreign key(employee_id,store_id) references public.employees(id,store_id);
+alter table public.employee_leave_requests add constraint leave_employee_store_fk
+ foreign key(employee_id,store_id) references public.employees(id,store_id);
+alter table public.employee_shifts add constraint shifts_employee_store_fk
+ foreign key(employee_id,store_id) references public.employees(id,store_id);
+alter table public.operational_tasks add constraint tasks_employee_store_fk
+ foreign key(assigned_employee_id,store_id) references public.employees(id,store_id);
+
+-- RLS-safe helper: the assigned worker can see their task without needing
+-- broad employee-directory permission.
+create or replace function public.jbm_is_assigned_task(p_task_id uuid)
+returns boolean language sql stable security definer
+set search_path = pg_catalog, public
+as $fn$
+ select exists(
+  select 1 from public.operational_tasks t
+  join public.employees e on e.id=t.assigned_employee_id and e.store_id=t.store_id
+  where t.id=p_task_id and e.profile_id=auth.uid()
+ );
+$fn$;
+revoke all on function public.jbm_is_assigned_task(uuid) from public,anon;
+grant execute on function public.jbm_is_assigned_task(uuid) to authenticated;
+
+drop policy if exists tasks_read on public.operational_tasks;
+create policy tasks_read on public.operational_tasks for select to authenticated
+ using(public.jbm_has_permission(store_id,'tasks_view') or public.jbm_is_assigned_task(id));
+
+drop policy if exists task_events_read on public.operational_task_events;
+create policy task_events_read on public.operational_task_events for select to authenticated
+ using(exists(select 1 from public.operational_tasks t where t.id=operational_task_events.task_id
+  and (public.jbm_has_permission(t.store_id,'tasks_view') or public.jbm_is_assigned_task(t.id))));
+
+drop policy if exists task_events_insert on public.operational_task_events;
+create policy task_events_insert on public.operational_task_events for insert to authenticated
+ with check(created_by=auth.uid() and exists(select 1 from public.operational_tasks t
+  where t.id=operational_task_events.task_id
+  and (public.jbm_has_permission(t.store_id,'tasks_manage') or public.jbm_is_assigned_task(t.id))));
+
+-- Employee self-service attendance. A worker can only punch for their own
+-- linked employee record; managers retain the direct attendance policy.
+create or replace function public.jbm_record_my_attendance(p_action text)
+returns void language plpgsql security definer
+set search_path = pg_catalog, public
+as $fn$
+declare
+ v_employee public.employees%rowtype;
+ v_today date := (now() at time zone 'Asia/Dubai')::date;
+ v_attendance public.employee_attendance%rowtype;
+begin
+ if auth.uid() is null or not public.is_verified_user() then
+  raise exception 'Verified user required.';
+ end if;
+ if p_action not in ('IN','OUT') then raise exception 'Invalid attendance action.'; end if;
+ select * into v_employee from public.employees
+ where profile_id=auth.uid() and employment_status='ACTIVE'
+ order by created_at limit 1;
+ if not found then raise exception 'No active employee profile is linked to this login.'; end if;
+ if not public.jbm_can_access_store(v_employee.store_id) then raise exception 'Branch access denied.'; end if;
+ select * into v_attendance from public.employee_attendance
+ where employee_id=v_employee.id and work_date=v_today for update;
+ if p_action='IN' then
+  if found and v_attendance.check_in_at is not null then raise exception 'Already checked in today.'; end if;
+  insert into public.employee_attendance(store_id,employee_id,work_date,check_in_at,attendance_status,recorded_by)
+  values(v_employee.store_id,v_employee.id,v_today,now(),'PRESENT',auth.uid())
+  on conflict(employee_id,work_date) do update set check_in_at=excluded.check_in_at,
+   attendance_status='PRESENT',recorded_by=auth.uid();
+ else
+  if not found or v_attendance.check_in_at is null then raise exception 'Check in before checking out.'; end if;
+  if v_attendance.check_out_at is not null then raise exception 'Already checked out today.'; end if;
+  update public.employee_attendance set check_out_at=now() where id=v_attendance.id;
+ end if;
+end;
+$fn$;
+revoke all on function public.jbm_record_my_attendance(text) from public,anon;
+grant execute on function public.jbm_record_my_attendance(text) to authenticated;
+
+-- Create a discounted invoice atomically by calling the existing, tested invoice
+-- transaction with discounted net rates, then enriching the same invoice rows.
+-- A discount requires both apply and approval permissions; zero-discount invoices
+-- remain compatible with the existing billing permission.
+create or replace function public.create_discounted_sales_invoice(
+ p_store_id uuid,
+ p_customer_name text,
+ p_customer_phone text,
+ p_customer_email text,
+ p_customer_trn text,
+ p_items jsonb,
+ p_notes text,
+ p_discount_amount numeric,
+ p_discount_reason text
+)
+returns uuid language plpgsql security definer
+set search_path = pg_catalog, public
+as $fn$
+declare
+ v_gross numeric(14,2);
+ v_discount numeric(14,2) := coalesce(p_discount_amount,0);
+ v_invoice_id uuid;
+ v_net_items jsonb;
+ v_line record;
+ v_line_discount numeric(14,2);
+ v_net_price numeric(14,6);
+ v_remaining numeric(14,2);
+ v_count integer;
+ v_index integer := 0;
+begin
+ if auth.uid() is null or not public.is_verified_user() then
+  raise exception 'Verified user required.';
+ end if;
+ if not public.jbm_can_access_store(p_store_id)
+    or not public.has_module_access('billing_manage') then
+  raise exception 'Billing permission or branch access denied.';
+ end if;
+ if p_items is null or jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then
+  raise exception 'Invoice must contain at least one item.';
+ end if;
+ if v_discount<0 then raise exception 'Discount cannot be negative.'; end if;
+ if v_discount>0 and (nullif(trim(p_discount_reason),'') is null) then
+  raise exception 'A reason is required for every discount.';
+ end if;
+ if v_discount>0 and (
+   not public.jbm_has_permission(p_store_id,'billing_discount_apply')
+   or not public.jbm_has_permission(p_store_id,'billing_discount_approve')
+ ) then
+  raise exception 'Discount application and approval permissions are required.';
+ end if;
+ select round(sum(round(x.quantity*x.unit_sale_price,2)),2),count(*)
+ into v_gross,v_count
+ from jsonb_to_recordset(p_items) as x(inventory_id uuid,quantity numeric,unit_sale_price numeric);
+ if v_gross is null or v_gross<=0 or v_discount>v_gross then
+  raise exception 'Discount must be less than or equal to the invoice subtotal.';
+ end if;
+ v_remaining:=v_discount;
+ v_net_items:='[]'::jsonb;
+ for v_line in
+  select x.inventory_id,x.quantity,x.unit_sale_price, ord
+  from jsonb_array_elements(p_items) with ordinality as e(value,ord)
+  cross join lateral jsonb_to_record(e.value) as x(inventory_id uuid,quantity numeric,unit_sale_price numeric)
+  order by ord
+ loop
+  v_index:=v_index+1;
+  if v_line.quantity is null or v_line.quantity<=0 or v_line.unit_sale_price is null or v_line.unit_sale_price<0 then
+   raise exception 'Invalid invoice line.';
+  end if;
+  if v_index=v_count then
+   v_line_discount:=v_remaining;
+  else
+   v_line_discount:=round(round(v_line.quantity*v_line.unit_sale_price,2)/v_gross*v_discount,2);
+   v_remaining:=v_remaining-v_line_discount;
+  end if;
+  v_net_price:=round((round(v_line.quantity*v_line.unit_sale_price,2)-v_line_discount)/v_line.quantity,6);
+  v_net_items:=v_net_items || jsonb_build_array(jsonb_build_object(
+   'inventory_id',v_line.inventory_id,'quantity',v_line.quantity,'unit_sale_price',v_net_price
+  ));
+ end loop;
+ v_invoice_id:=public.create_sales_invoice(
+  p_store_id,p_customer_name,p_customer_phone,p_customer_email,p_customer_trn,v_net_items,
+  coalesce(p_notes,'') || case when v_discount>0 then ' | Discount: '||v_discount::text||' AED; '||trim(p_discount_reason) else '' end
+ );
+ update public.sales_invoices
+ set discount_amount_aed=v_discount,
+     discount_reason=nullif(trim(p_discount_reason),''),
+     discount_approved_by=case when v_discount>0 then auth.uid() else null end
+ where id=v_invoice_id;
+ -- Match invoice lines by inventory ID. UI cart de-duplicates inventory lines.
+ update public.sales_invoice_items si
+ set list_unit_price=orig.unit_sale_price,
+     discount_amount_aed=round(si.quantity*(orig.unit_sale_price-si.unit_sale_price),2)
+ from jsonb_to_recordset(p_items) as orig(inventory_id uuid,quantity numeric,unit_sale_price numeric)
+ where si.invoice_id=v_invoice_id and si.inventory_id=orig.inventory_id;
+ insert into public.audit_logs(actor_id,store_id,action,entity_type,entity_id,details)
+ values(auth.uid(),p_store_id,'INVOICE_DISCOUNT_RECORDED','sales_invoices',v_invoice_id::text,
+  jsonb_build_object('discount_amount_aed',v_discount,'reason',p_discount_reason,'approved_by',auth.uid()));
+ return v_invoice_id;
+end;
+$fn$;
+revoke all on function public.create_discounted_sales_invoice(uuid,text,text,text,text,jsonb,text,numeric,text) from public,anon;
+grant execute on function public.create_discounted_sales_invoice(uuid,text,text,text,text,jsonb,text,numeric,text) to authenticated;
+
 commit;
