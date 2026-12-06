@@ -735,7 +735,12 @@ begin
  select owner_user_id into v_owner from public.system_ownership where singleton=true;
  v_is_owner := auth.uid() is not null and auth.uid()=v_owner;
  v_is_admin := public.is_main_admin();
- v_can_manage_staff := v_is_admin and public.has_admin_permission('staff_manage');
+ v_can_manage_staff :=
+        (v_is_admin OR EXISTS(
+            SELECT 1 FROM public.profiles p
+            WHERE p.id=auth.uid() AND p.role='SUB_ADMIN'
+        ))
+        AND public.has_module_access('staff_manage');
 
  if TG_OP='DELETE' then
   if OLD.id=v_owner then raise exception 'Master Owner cannot be deleted.'; end if;
