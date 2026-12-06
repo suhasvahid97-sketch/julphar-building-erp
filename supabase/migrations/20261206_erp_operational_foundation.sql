@@ -39,7 +39,7 @@ set search_path = pg_catalog, public as $$
      exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN'))
      and (
        exists(select 1 from public.admin_permissions a where a.user_id=auth.uid() and a.permission_key=p_permission_key)
-       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('STAFF','SUB_ADMIN')
+       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('STAFF','SUB_ADMIN','MAIN_ADMIN')
          and case p_permission_key
           when 'dashboard_view' then p.perm_view_dashboard
           when 'billing_view' then p.perm_billing
