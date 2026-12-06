@@ -60,11 +60,15 @@ export default function BillingPaymentsWorkspace({ storeId }: { storeId: string 
         setSelectedInvoice(rows.find((row) => Number(row.total_amount_aed) > Number(row.amount_paid_aed))?.id || rows[0]?.id || "");
       }
     }
-    const { data: paymentRows, error: paymentError } = await supabase
-      .from("sales_invoice_payments")
-      .select("id,invoice_id,amount_aed,payment_method,payment_reference,received_at")
-      .order("received_at", { ascending: false })
-      .limit(100);
+    const visibleInvoiceIds = (data || []).map((row) => row.id);
+    const { data: paymentRows, error: paymentError } = visibleInvoiceIds.length
+      ? await supabase
+          .from("sales_invoice_payments")
+          .select("id,invoice_id,amount_aed,payment_method,payment_reference,received_at")
+          .in("invoice_id", visibleInvoiceIds)
+          .order("received_at", { ascending: false })
+          .limit(100)
+      : { data: [], error: null };
     if (paymentError && !invoiceError) setError(paymentError.message);
     setPayments((paymentRows || []) as Payment[]);
     setLoading(false);
