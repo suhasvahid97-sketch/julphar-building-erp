@@ -80,7 +80,7 @@ type StockTransaction = {
   item_id: string | null;
   invoice_no: string | null;
   customer_trn: string | null;
-  txn_type: "SALE" | "STOCK_IN" | "ADJUSTMENT";
+  txn_type: "IN" | "OUT";
   quantity: number;
   sale_price_aed: number;
   subtotal_aed: number;
@@ -492,8 +492,8 @@ export default function Home() {
   async function handleAddExpense(e: React.FormEvent) {
     e.preventDefault();
     const amt = Number(expAmount);
-    if (!expTitle.trim() || amt <= 0)
-      return notify("Enter valid title & amount");
+    if (!expTitle.trim() || !Number.isFinite(amt) || amt <= 0)
+      return notify("Enter a valid title and an amount greater than zero");
 
     const { error } = await supabase.from("expenses_hrms").insert({
       store_id: selectedStoreId,
@@ -777,16 +777,16 @@ export default function Home() {
     0
   );
   const totalSalesAed = transactions
-    .filter((t) => t.txn_type === "SALE")
+    .filter((t) => t.txn_type === "OUT")
     .reduce((sum, t) => sum + Number(t.total_amount_aed), 0);
   const totalVatCollected = transactions
-    .filter((t) => t.txn_type === "SALE")
+    .filter((t) => t.txn_type === "OUT")
     .reduce((sum, t) => sum + Number(t.vat_amount_aed || 0), 0);
   const stockReceivedQty = transactions
-    .filter((t) => t.txn_type === "STOCK_IN")
+    .filter((t) => t.txn_type === "IN")
     .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
   const stockSoldQty = transactions
-    .filter((t) => t.txn_type === "SALE")
+    .filter((t) => t.txn_type === "OUT")
     .reduce((sum, t) => sum + Number(t.quantity || 0), 0);
   const soldVsReceivedPercent = stockReceivedQty > 0
     ? (stockSoldQty / stockReceivedQty) * 100
@@ -939,14 +939,14 @@ export default function Home() {
                     <p className="mt-1 text-xs text-slate-500">From recorded stock-in transactions</p>
                   </div>
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <p className="text-sm text-slate-500">Stock Sold / Out</p>
+                    <p className="text-sm text-slate-500">Stock Issued / Out</p>
                     <h3 className="mt-3 text-2xl font-bold text-blue-700">{stockSoldQty.toLocaleString()}</h3>
-                    <p className="mt-1 text-xs text-slate-500">From recorded sales transactions</p>
+                    <p className="mt-1 text-xs text-slate-500">From recorded OUT transactions</p>
                   </div>
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-slate-500">Sold vs Received</p>
                     <h3 className="mt-3 text-2xl font-bold">{soldVsReceivedPercent.toFixed(1)}%</h3>
-                    <p className="mt-1 text-xs text-slate-500">Sales quantity ÷ received quantity; not total stock depletion</p>
+                    <p className="mt-1 text-xs text-slate-500">OUT quantity ÷ received quantity; includes all recorded stock-out activity</p>
                   </div>
                 </div>
                 <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
@@ -954,7 +954,7 @@ export default function Home() {
                     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                       <div className="flex items-center justify-between">
                         <p className="text-sm text-slate-500">
-                          Total Sales (Incl. VAT)
+                          Recorded OUT Value (Incl. VAT)
                         </p>
                         <Receipt className="text-blue-600" size={20} />
                       </div>
@@ -962,7 +962,7 @@ export default function Home() {
                         AED {totalSalesAed.toLocaleString()}
                       </h3>
                       <p className="mt-2 text-xs text-slate-500">
-                        UAE 5% VAT Collected: AED{" "}
+                        VAT on recorded OUT transactions: AED{" "}
                         {totalVatCollected.toFixed(2)}
                       </p>
                     </div>
@@ -972,7 +972,7 @@ export default function Home() {
                     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                       <div className="flex items-center justify-between">
                         <p className="text-sm text-slate-500">
-                          Unsold Stock Value
+                          Potential Sales Value
                         </p>
                         <Package className="text-indigo-600" size={20} />
                       </div>
