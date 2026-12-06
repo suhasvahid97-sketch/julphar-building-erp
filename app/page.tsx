@@ -1398,6 +1398,7 @@ export default function Home() {
                 </div>
               </div>
               <BillingPaymentsWorkspace storeId={selectedStoreId} />
+              </>
             )}
 
             {/* 3. INVENTORY (RESPECTS PURCHASE & SELLING PRICE VISIBILITY) */}
