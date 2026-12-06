@@ -349,7 +349,7 @@ as $fn$
  )
  or (
   public.is_verified_user()
-  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='STAFF'
+  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('STAFF','SUB_ADMIN')
    and case p_permission
     when 'dashboard_view' then p.perm_view_dashboard
     when 'billing_view' then p.perm_billing
@@ -395,16 +395,11 @@ cross join lateral (
  ('hrms_view',p.perm_hrms_rent),
  ('expenses_manage',p.perm_hrms_rent),
  ('employees_view',p.perm_hrms_rent),
- ('employees_manage',p.perm_hrms_rent),
  ('attendance_view',p.perm_hrms_rent),
- ('attendance_manage',p.perm_hrms_rent),
  ('leave_view',p.perm_hrms_rent),
  ('leave_request',p.perm_hrms_rent),
- ('leave_approve',p.perm_hrms_rent),
- ('shifts_view',p.perm_hrms_rent),
- ('shifts_manage',p.perm_hrms_rent),
+ ('leave_request',p.perm_hrms_rent),
  ('tasks_view',p.perm_hrms_rent),
- ('tasks_manage',p.perm_hrms_rent),
  ('documents_view',p.perm_manage_users),
  ('documents_manage',p.perm_manage_users),
  ('branches_view',p.perm_view_dashboard),
