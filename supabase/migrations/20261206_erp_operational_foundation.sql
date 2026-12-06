@@ -398,7 +398,6 @@ cross join lateral (
  ('attendance_view',p.perm_hrms_rent),
  ('leave_view',p.perm_hrms_rent),
  ('leave_request',p.perm_hrms_rent),
- ('leave_request',p.perm_hrms_rent),
  ('tasks_view',p.perm_hrms_rent),
  ('documents_view',p.perm_manage_users),
  ('documents_manage',p.perm_manage_users),
