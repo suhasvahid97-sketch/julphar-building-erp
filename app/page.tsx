@@ -129,6 +129,7 @@ export default function Home() {
   const [expenses, setExpenses] = useState<ExpenseHrmsItem[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
   const [invoiceSaving, setInvoiceSaving] = useState(false);
+  const [stockInSaving, setStockInSaving] = useState(false);
   const [isMasterOwner, setIsMasterOwner] = useState(false);
   const [delegatedPermissions, setDelegatedPermissions] = useState<Record<string, boolean>>({});
   const [permissionEngineStatus, setPermissionEngineStatus] = useState<"idle" | "checking" | "ready" | "missing" | "denied">("idle");
@@ -558,6 +559,7 @@ export default function Home() {
 
   async function handleStockIn(e: React.FormEvent) {
     e.preventDefault();
+    if (stockInSaving) return;
     const qty = Number(stockQty), bCost = Number(baseCost), tCost = Number(transportCost);
     const lCost = Number(laborCost), sPrice = Number(salePrice);
     if (!selectedStoreId) return notify("Select a branch first");
@@ -566,26 +568,33 @@ export default function Home() {
     const isNewItem = stockMode === "NEW";
     if (isNewItem && (!newSku.trim() || !newItemName.trim() || !newUnit.trim())) return notify("Enter SKU, item name and unit for the new item");
     if (!isNewItem && !selectedItemId) return notify("Select an existing inventory item");
-    const { data: itemId, error } = await supabase.rpc("record_stock_in", {
-      p_store_id: selectedStoreId,
-      p_inventory_id: isNewItem ? null : selectedItemId,
-      p_new_item: isNewItem ? { sku: newSku.trim().toUpperCase(), item_name: newItemName.trim(), unit: newUnit, min_stock_alert: Number(minAlertQty) || 10 } : null,
-      p_quantity: qty,
-      p_base_unit_cost: bCost,
-      p_transport_per_unit: tCost,
-      p_labor_per_unit: lCost,
-      p_sale_price: sPrice,
-      p_supplier: supplierName.trim() || null,
-    });
-    if (error) return notify(`Stock-In failed: ${error.message}`);
-    if (!itemId) return notify("Stock-In did not return an inventory item ID");
-    setStockQty("");
-    setNewSku("");
-    setNewItemName("");
-    setNewItemDescription("");
-    setSupplierName("");
-    notify("Stock-In recorded successfully. Inventory was updated by the database transaction.");
-    await fetchAllData();
+    setStockInSaving(true);
+    try {
+      const { data: itemId, error } = await supabase.rpc("record_stock_in", {
+        p_store_id: selectedStoreId,
+        p_inventory_id: isNewItem ? null : selectedItemId,
+        p_new_item: isNewItem ? { sku: newSku.trim().toUpperCase(), item_name: newItemName.trim(), description: newItemDescription.trim() || null, unit: newUnit, min_stock_alert: Number(minAlertQty) || 10 } : null,
+        p_quantity: qty,
+        p_base_unit_cost: bCost,
+        p_transport_per_unit: tCost,
+        p_labor_per_unit: lCost,
+        p_sale_price: sPrice,
+        p_supplier: supplierName.trim() || null,
+      });
+      if (error) return notify(`Stock-In failed: ${error.message}`);
+      if (!itemId) return notify("Stock-In did not return an inventory item ID");
+      setStockQty("");
+      setNewSku("");
+      setNewItemName("");
+      setNewItemDescription("");
+      setSupplierName("");
+      notify("Stock-In recorded successfully. Inventory was updated by the database transaction.");
+      await fetchAllData();
+    } catch (stockError) {
+      notify(`Stock-In could not be completed: ${stockError instanceof Error ? stockError.message : "Unexpected error"}`);
+    } finally {
+      setStockInSaving(false);
+    }
   }
 
   async function handleAddBranch(e: React.FormEvent) {
@@ -1849,9 +1858,10 @@ export default function Home() {
 
                   <button
                     type="submit"
-                    className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                    disabled={stockInSaving}
+                    className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Save Stock In Entry
+                    {stockInSaving ? "Recording stock…" : "Save Stock In Entry"}
                   </button>
                 </form>
               </div>
