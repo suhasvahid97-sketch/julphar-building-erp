@@ -506,6 +506,7 @@ export default function Home() {
     const vat = Math.round(subtotal * 0.05 * 100) / 100;
     const grandTotal = subtotal + vat;
     setInvoiceSaving(true);
+    try {
     const invoiceArgs = {
       p_store_id: selectedStoreId,
       p_customer_name: customerName.trim() || "Walk-in Customer",
@@ -518,8 +519,8 @@ export default function Home() {
     const { data: invoiceId, error } = discount > 0
       ? await supabase.rpc("create_discounted_sales_invoice", { ...invoiceArgs, p_discount_amount: discount, p_discount_reason: billDiscountReason.trim() })
       : await supabase.rpc("create_sales_invoice", invoiceArgs);
-    if (error) { setInvoiceSaving(false); return notify(`Billing failed: ${error.message}`); }
-    if (!invoiceId) { setInvoiceSaving(false); return notify("Invoice was not created. No invoice ID was returned."); }
+    if (error) return notify(`Billing failed: ${error.message}`);
+    if (!invoiceId) return notify("Invoice was not created. No invoice ID was returned.");
     const { data: savedInvoice, error: invoiceReadError } = await supabase
       .from("sales_invoices")
       .select("invoice_no,subtotal_aed,discount_amount_aed,discount_reason,vat_amount_aed,total_amount_aed")
@@ -527,7 +528,6 @@ export default function Home() {
       .eq("store_id", selectedStoreId)
       .single();
     if (invoiceReadError || !savedInvoice) {
-      setInvoiceSaving(false);
       return notify("Invoice was saved, but its official details could not be loaded. Do not create it again; contact an administrator with reference " + String(invoiceId));
     }
     const activeStore = stores.find((store) => store.id === selectedStoreId);
@@ -554,7 +554,11 @@ export default function Home() {
     setBillDiscountReason("");
     notify(`Tax invoice ${invoiceNo} created successfully.`);
     await fetchAllData();
-    setInvoiceSaving(false);
+    } catch (invoiceError) {
+      notify(`Invoice processing encountered an unexpected error: ${invoiceError instanceof Error ? invoiceError.message : "Unknown error"}. Check invoice history before retrying.`);
+    } finally {
+      setInvoiceSaving(false);
+    }
   }
 
   async function handleStockIn(e: React.FormEvent) {
