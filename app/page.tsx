@@ -208,81 +208,104 @@ export default function Home() {
   }
 
   async function fetchAllData() {
+    if (!session?.user?.id) return;
+
+    const { data: storesData, error: storesError } = await supabase
+      .from("stores")
+      .select("*")
+      .order("is_hq", { ascending: false });
+    if (storesError) {
+      notify(`Could not load branches: ${storesError.message}`);
+    } else if (storesData) {
+      setStores(storesData);
+    }
+
+    const { data: profilesData, error: profilesError } = await supabase
+      .from("profiles")
+      .select("*")
+      .order("created_at", { ascending: true });
+    if (profilesError) {
+      notify(`Could not verify your ERP permissions: ${profilesError.message}`);
+      return;
+    }
+
+    const profileRows = (profilesData || []) as ProfileItem[];
+    setProfiles(profileRows);
+    const me = profileRows.find((profile) => profile.id === session.user.id) || null;
+    if (!me || !me.is_verified || !me.is_active) {
+      await supabase.auth.signOut();
+      setSession(null);
+      setCurrentUserProfile(null);
+      setInventory([]);
+      setTransactions([]);
+      setExpenses([]);
+      setAuthError(
+        !me
+          ? "Your ERP profile is not provisioned. Contact the Main Admin."
+          : !me.is_verified
+            ? "Your account is awaiting administrator verification."
+            : "Your account has been deactivated. Contact the Main Admin."
+      );
+      return;
+    }
+
+    setCurrentUserProfile(me);
+    const effectiveStoreId =
+      me.role !== "MAIN_ADMIN" && me.assigned_store_id
+        ? me.assigned_store_id
+        : selectedStoreId;
+
+    if (effectiveStoreId !== selectedStoreId) {
+      setSelectedStoreId(effectiveStoreId);
+    }
+
     const [
-      { data: storesData },
-      { data: profilesData },
-      { data: txnData },
-      { data: expData },
+      { data: invData, error: inventoryError },
+      { data: txnData, error: transactionError },
+      { data: expData, error: expenseError },
     ] = await Promise.all([
-      supabase.from("stores").select("*").order("is_hq", { ascending: false }),
       supabase
-        .from("profiles")
+        .from("inventory")
         .select("*")
-        .order("created_at", { ascending: true }),
+        .eq("store_id", effectiveStoreId)
+        .order("item_name", { ascending: true }),
       supabase
         .from("stock_transactions")
         .select("*")
-        .eq("store_id", selectedStoreId)
+        .eq("store_id", effectiveStoreId)
         .order("created_at", { ascending: false })
         .limit(5000),
       supabase
         .from("expenses_hrms")
         .select("*")
-        .eq("store_id", selectedStoreId)
+        .eq("store_id", effectiveStoreId)
         .order("expense_date", { ascending: false }),
     ]);
 
-    if (storesData) setStores(storesData);
+    if (inventoryError) notify(`Could not load inventory: ${inventoryError.message}`);
+    if (transactionError) notify(`Could not load stock history: ${transactionError.message}`);
+    if (expenseError) notify(`Could not load expenses: ${expenseError.message}`);
 
-    let effectiveStoreId = selectedStoreId;
-    if (profilesData) {
-      setProfiles(profilesData);
-      const me = profilesData.find((p) => p.id === session.user.id) || null;
-      if (!me || !me.is_verified || me.is_active === false) {
-        await supabase.auth.signOut();
-        setSession(null);
-        setCurrentUserProfile(null);
-        setInventory([]);
-        setTransactions([]);
-        setExpenses([]);
-        setAuthError(!me ? "Your ERP profile is not provisioned. Contact the Main Admin." : !me.is_verified ? "Your account is awaiting administrator verification." : "Your account has been deactivated. Contact the Main Admin.");
-        return;
-      }
-      setCurrentUserProfile(me);
+    setInventory(invData || []);
+    setTransactions(txnData || []);
+    setExpenses(expData || []);
 
-      // Lock non-MAIN_ADMIN verified users to their assigned branch if set
-      if (
-        me &&
-        me.role !== "MAIN_ADMIN" &&
-        me.assigned_store_id &&
-        me.assigned_store_id !== selectedStoreId
-      ) {
-        effectiveStoreId = me.assigned_store_id;
-        setSelectedStoreId(me.assigned_store_id);
+    if (invData && invData.length > 0) {
+      if (!selectedItemId || !invData.some((item) => item.id === selectedItemId)) {
+        setSelectedItemId(invData[0].id);
       }
+      if (!selectedBillItemId || !invData.some((item) => item.id === selectedBillItemId)) {
+        setSelectedBillItemId(invData[0].id);
+        setBillUnitPrice(String(invData[0].sale_price));
+      }
+    } else {
+      setSelectedItemId("");
+      setSelectedBillItemId("");
+      setBillUnitPrice("");
     }
-
-    const { data: invData } = await supabase
-      .from("inventory")
-      .select("*")
-      .eq("store_id", effectiveStoreId)
-      .order("item_name", { ascending: true });
-
-    if (invData) {
-      setInventory(invData);
-      if (invData.length > 0) {
-        if (!selectedItemId) setSelectedItemId(invData[0].id);
-        if (!selectedBillItemId) {
-          setSelectedBillItemId(invData[0].id);
-          setBillUnitPrice(String(invData[0].sale_price));
-        }
-      }
-    }
-    if (txnData) setTransactions(txnData);
-    if (expData) setExpenses(expData);
   }
 
-  async function handleAuthSubmit(e: React.FormEvent) {
+    async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAuthError("");
     setAuthMessage("");
