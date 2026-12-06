@@ -654,6 +654,18 @@ begin
    'inventory_id',v_line.inventory_id,'quantity',v_line.quantity,'unit_sale_price',v_net_price
   ));
  end loop;
+ if exists(
+  select 1
+  from jsonb_to_recordset(v_net_items) as x(inventory_id uuid,quantity numeric,unit_sale_price numeric)
+  join public.inventory i on i.id=x.inventory_id and i.store_id=p_store_id
+  where x.unit_sale_price < coalesce(i.minimum_sale_price,0)
+ ) then
+  raise exception 'Discounted line price is below the approved minimum selling price.';
+ end if;
+ if (select count(*) from jsonb_to_recordset(p_items) as x(inventory_id uuid,quantity numeric,unit_sale_price numeric))
+    <> (select count(distinct x.inventory_id) from jsonb_to_recordset(p_items) as x(inventory_id uuid,quantity numeric,unit_sale_price numeric)) then
+  raise exception 'Duplicate inventory lines are not permitted in a discounted invoice.';
+ end if;
  v_invoice_id:=public.create_sales_invoice(
   p_store_id,p_customer_name,p_customer_phone,p_customer_email,p_customer_trn,v_net_items,
   coalesce(p_notes,'') || case when v_discount>0 then ' | Discount: '||v_discount::text||' AED; '||trim(p_discount_reason) else '' end
@@ -687,7 +699,8 @@ create policy "Profile view" on public.profiles for select to authenticated
   or public.is_primary_owner()
   or (
    assigned_store_id is not null
-   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+   and public.can_access_store(assigned_store_id)
+   and public.has_module_access('staff_manage')
   )
  );
 
