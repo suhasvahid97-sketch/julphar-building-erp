@@ -823,4 +823,46 @@ grant execute on function public.has_module_access(text) to authenticated;
 grant execute on function public.jbm_can_access_store(uuid) to authenticated;
 grant execute on function public.jbm_has_permission(uuid,text) to authenticated;
 
+
+-- Employee self-service must not require staff-directory permission.
+drop policy if exists employees_read on public.employees;
+create policy employees_read on public.employees for select to authenticated
+ using (
+  profile_id=auth.uid()
+  or public.jbm_has_permission(store_id,'employees_view')
+ );
+
+drop policy if exists attendance_read on public.employee_attendance;
+create policy attendance_read on public.employee_attendance for select to authenticated
+ using (
+  exists(select 1 from public.employees e
+   where e.id=employee_attendance.employee_id and e.profile_id=auth.uid())
+  or public.jbm_has_permission(store_id,'attendance_view')
+ );
+
+drop policy if exists leave_read on public.employee_leave_requests;
+create policy leave_read on public.employee_leave_requests for select to authenticated
+ using (
+  exists(select 1 from public.employees e
+   where e.id=employee_leave_requests.employee_id and e.profile_id=auth.uid())
+  or public.jbm_has_permission(store_id,'leave_view')
+  or public.jbm_has_permission(store_id,'leave_approve')
+ );
+
+drop policy if exists shifts_read on public.employee_shifts;
+create policy shifts_read on public.employee_shifts for select to authenticated
+ using (
+  exists(select 1 from public.employees e
+   where e.id=employee_shifts.employee_id and e.profile_id=auth.uid())
+  or public.jbm_has_permission(store_id,'shifts_view')
+ );
+
+-- Trigger/event functions are not public RPC endpoints.
+revoke all on function public.enforce_profile_security() from public,anon,authenticated;
+revoke all on function public.handle_new_user() from public,anon,authenticated;
+revoke all on function public.handle_stock_transaction() from public,anon,authenticated;
+revoke all on function public.protect_profile_security_fields() from public,anon,authenticated;
+revoke all on function public.protect_main_admin_profile() from public,anon,authenticated;
+revoke all on function public.rls_auto_enable() from public,anon,authenticated;
+
 commit;
