@@ -33,47 +33,47 @@ $$;
 create or replace function public.jbm_has_permission(p_store_id uuid,p_permission_key text)
 returns boolean language sql stable security definer
 set search_path = pg_catalog, public as $$
- select public.jbm_can_access_store(p_store_id) and (
+ select public.jbm_can_access_store(p_store_id)
+ and (
    public.is_primary_owner()
-   or (
-     exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN'))
-     and (
-       exists(select 1 from public.admin_permissions a where a.user_id=auth.uid() and a.permission_key=p_permission_key)
-       or exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('STAFF','SUB_ADMIN','MAIN_ADMIN')
-         and case p_permission_key
-          when 'dashboard_view' then p.perm_view_dashboard
-          when 'billing_view' then p.perm_billing
-          when 'billing_manage' then p.perm_billing
-          when 'stock_in' then p.perm_stock_in
-          when 'stock_out' then p.perm_billing
-          when 'inventory_view' then p.perm_view_dashboard
-          when 'inventory_manage' then p.perm_stock_in
-          when 'landed_cost_view' then p.perm_view_landed_cost
-          when 'selling_price_view' then p.perm_view_selling_price
-          when 'hrms_view' then p.perm_hrms_rent
-          when 'employees_view' then p.perm_hrms_rent
-          when 'attendance_view' then p.perm_hrms_rent
-          when 'leave_view' then p.perm_hrms_rent
-          when 'tasks_view' then p.perm_hrms_rent
-          when 'tasks_manage' then p.perm_manage_users
-          when 'employees_manage' then p.perm_manage_users
-          when 'attendance_manage' then p.perm_manage_users
-          when 'leave_approve' then p.perm_manage_users
-          when 'shifts_manage' then p.perm_manage_users
-          when 'pricing_view' then p.perm_view_selling_price
-          when 'pricing_manage' then p.perm_manage_users
-          when 'documents_view' then p.perm_manage_users
-          when 'documents_manage' then p.perm_manage_users
-          when 'branches_view' then p.perm_view_dashboard
-          when 'branches_manage' then p.perm_manage_branches
-          when 'staff_manage' then p.perm_manage_users
-          when 'audit_logs_view' then p.perm_audit_logs
-          else false
-         end)
-     )
+   or exists(
+     select 1 from public.user_store_permissions u
+     where u.user_id=auth.uid()
+       and u.store_id=p_store_id
+       and u.permission_key=p_permission_key
    )
-   or exists(select 1 from public.user_store_permissions u
-     where u.user_id=auth.uid() and u.store_id=p_store_id and u.permission_key=p_permission_key)
+   or exists(
+     select 1 from public.profiles p
+     where p.id=auth.uid()
+       and p.role in ('MAIN_ADMIN','SUB_ADMIN')
+       and exists(
+         select 1 from public.admin_permissions a
+         where a.user_id=p.id and a.permission_key=p_permission_key
+       )
+   )
+   or exists(
+     select 1 from public.profiles p
+     where p.id=auth.uid() and p.role='STAFF'
+       and p.assigned_store_id=p_store_id
+       and case p_permission_key
+         when 'dashboard_view' then coalesce(p.perm_view_dashboard,false)
+         when 'billing_view' then coalesce(p.perm_billing,false)
+         when 'billing_manage' then coalesce(p.perm_billing,false)
+         when 'stock_in' then coalesce(p.perm_stock_in,false)
+         when 'stock_out' then coalesce(p.perm_billing,false)
+         when 'inventory_view' then coalesce(p.perm_view_dashboard,false)
+         when 'inventory_manage' then coalesce(p.perm_stock_in,false)
+         when 'landed_cost_view' then coalesce(p.perm_view_landed_cost,false)
+         when 'selling_price_view' then coalesce(p.perm_view_selling_price,false)
+         when 'hrms_view' then coalesce(p.perm_hrms_rent,false)
+         when 'expenses_manage' then coalesce(p.perm_hrms_rent,false)
+         when 'branches_view' then coalesce(p.perm_view_dashboard,false)
+         when 'branches_manage' then coalesce(p.perm_manage_branches,false)
+         when 'staff_manage' then coalesce(p.perm_manage_users,false)
+         when 'audit_logs_view' then coalesce(p.perm_audit_logs,false)
+         else false
+       end
+   )
  );
 $$;
 revoke all on function public.jbm_can_access_store(uuid) from public, anon;
