@@ -1793,4 +1793,26 @@ END;
 $function$
 
 
+
+-- Profile updates must be branch-scoped for delegated staff managers.
+drop policy if exists owner_and_authorized_admin_update_profiles on public.profiles;
+create policy owner_and_authorized_admin_update_profiles on public.profiles
+ for update to authenticated
+ using (
+  public.is_primary_owner()
+  or (
+   assigned_store_id is not null
+   and public.can_access_store(assigned_store_id)
+   and public.has_module_access('staff_manage')
+  )
+ )
+ with check (
+  public.is_primary_owner()
+  or (
+   assigned_store_id is not null
+   and public.can_access_store(assigned_store_id)
+   and public.has_module_access('staff_manage')
+  )
+ );
+
 commit;
