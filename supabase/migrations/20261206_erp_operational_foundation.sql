@@ -678,4 +678,149 @@ $fn$;
 revoke all on function public.create_discounted_sales_invoice(uuid,text,text,text,text,jsonb,text,numeric,text) from public,anon;
 grant execute on function public.create_discounted_sales_invoice(uuid,text,text,text,text,jsonb,text,numeric,text) to authenticated;
 
+
+-- Keep profile listing branch-scoped for delegated staff managers.
+drop policy if exists "Profile view" on public.profiles;
+create policy "Profile view" on public.profiles for select to authenticated
+ using (
+  id=auth.uid()
+  or public.is_primary_owner()
+  or (
+   assigned_store_id is not null
+   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+  )
+ );
+
+-- A staff member may request leave only for their own linked employee record.
+-- Managers may submit/maintain records only when explicitly authorized.
+drop policy if exists leave_insert on public.employee_leave_requests;
+create policy leave_insert on public.employee_leave_requests for insert to authenticated
+ with check (
+  public.jbm_has_permission(store_id,'leave_approve')
+  or exists(
+   select 1 from public.employees e
+   where e.id=employee_leave_requests.employee_id
+     and e.store_id=employee_leave_requests.store_id
+     and e.profile_id=auth.uid()
+  )
+ );
+
+-- Master Owner is immutable; four additional Main Admin accounts are permitted.
+create or replace function public.enforce_profile_security()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $admin_guard$
+declare
+ v_owner uuid;
+ v_is_owner boolean;
+ v_is_admin boolean;
+ v_can_manage_staff boolean;
+ v_admin_count integer;
+begin
+ select owner_user_id into v_owner from public.system_ownership where singleton=true;
+ v_is_owner := auth.uid() is not null and auth.uid()=v_owner;
+ v_is_admin := public.is_main_admin();
+ v_can_manage_staff := v_is_admin and public.has_admin_permission('staff_manage');
+
+ if TG_OP='DELETE' then
+  if OLD.id=v_owner then raise exception 'Master Owner cannot be deleted.'; end if;
+  if OLD.role='MAIN_ADMIN' and not v_is_owner then raise exception 'Only Master Owner can remove a Main Admin.'; end if;
+  if OLD.role<>'MAIN_ADMIN' and not v_is_owner and not v_can_manage_staff then
+   raise exception 'Staff management permission required.';
+  end if;
+  return OLD;
+ end if;
+
+ if TG_OP='INSERT' then
+  if NEW.role='MAIN_ADMIN' and not v_is_owner then raise exception 'Only Master Owner can appoint Main Admins.'; end if;
+  if NEW.role='MAIN_ADMIN' then
+   perform pg_advisory_xact_lock(8642048);
+   select count(*) into v_admin_count from public.profiles
+    where role='MAIN_ADMIN' and id<>v_owner and is_active=true;
+   if v_admin_count>=4 then raise exception 'Maximum of four additional Main Admins reached.'; end if;
+  end if;
+  return NEW;
+ end if;
+
+ if TG_OP='UPDATE' then
+  if OLD.id=v_owner then
+   NEW.role:='MAIN_ADMIN';
+   NEW.is_verified:=true;
+   NEW.is_active:=true;
+   NEW.assigned_store_id:=null;
+   return NEW;
+  end if;
+  if OLD.role is distinct from NEW.role and not v_is_owner then
+   raise exception 'Only Master Owner can change user roles.';
+  end if;
+  if (OLD.role='MAIN_ADMIN' or NEW.role='MAIN_ADMIN') and not v_is_owner then
+   if OLD.is_verified is distinct from NEW.is_verified
+      or OLD.is_active is distinct from NEW.is_active
+      or OLD.assigned_store_id is distinct from NEW.assigned_store_id then
+    raise exception 'Only Master Owner can modify Main Admin security settings.';
+   end if;
+  end if;
+  if OLD.role<>'MAIN_ADMIN' and NEW.role<>'MAIN_ADMIN'
+     and not v_is_owner and not v_can_manage_staff then
+   if OLD.is_verified is distinct from NEW.is_verified
+      or OLD.is_active is distinct from NEW.is_active
+      or OLD.assigned_store_id is distinct from NEW.assigned_store_id then
+    raise exception 'Staff management permission required.';
+   end if;
+  end if;
+  if OLD.role<>'MAIN_ADMIN' and NEW.role='MAIN_ADMIN' then
+   perform pg_advisory_xact_lock(8642048);
+   select count(*) into v_admin_count from public.profiles
+    where role='MAIN_ADMIN' and id<>v_owner and is_active=true;
+   if v_admin_count>=4 then raise exception 'Maximum of four additional Main Admins reached.'; end if;
+  end if;
+  return NEW;
+ end if;
+ return null;
+end;
+$admin_guard$;
+
+-- Revoke another Main Admin only through the immutable Master Owner identity.
+create or replace function public.owner_revoke_main_admin(p_user_id uuid,p_reason text default null)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $revoke_admin$
+declare
+ v_owner uuid;
+ v_target public.profiles%rowtype;
+begin
+ if auth.uid() is null then raise exception 'Authentication required.'; end if;
+ select owner_user_id into v_owner from public.system_ownership where singleton=true;
+ if auth.uid()<>v_owner or not public.is_primary_owner() then
+  raise exception 'Only the Master Owner can revoke Main Admin access.';
+ end if;
+ if p_user_id=v_owner then raise exception 'Master Owner access cannot be revoked.'; end if;
+ select * into v_target from public.profiles where id=p_user_id for update;
+ if not found or v_target.role<>'MAIN_ADMIN' then raise exception 'Target Main Admin not found.'; end if;
+ update public.profiles set is_active=false,is_verified=false where id=p_user_id;
+ delete from public.admin_permissions where user_id=p_user_id;
+ delete from public.admin_store_access where user_id=p_user_id;
+ delete from public.user_store_permissions where user_id=p_user_id;
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,details)
+ values(auth.uid(),p_user_id,'MAIN_ADMIN_ACCESS_REVOKED',
+  jsonb_build_object('reason',nullif(trim(p_reason),''),'revoked_at',now()));
+end;
+$revoke_admin$;
+revoke all on function public.owner_revoke_main_admin(uuid,text) from public,anon;
+grant execute on function public.owner_revoke_main_admin(uuid,text) to authenticated;
+
+-- Public helpers reveal no protected records, but must not be callable as anon.
+revoke all on function public.can_access_store(uuid) from public,anon;
+revoke all on function public.has_module_access(text) from public,anon;
+revoke all on function public.jbm_can_access_store(uuid) from public,anon;
+revoke all on function public.jbm_has_permission(uuid,text) from public,anon;
+grant execute on function public.can_access_store(uuid) to authenticated;
+grant execute on function public.has_module_access(text) to authenticated;
+grant execute on function public.jbm_can_access_store(uuid) to authenticated;
+grant execute on function public.jbm_has_permission(uuid,text) to authenticated;
+
 commit;
