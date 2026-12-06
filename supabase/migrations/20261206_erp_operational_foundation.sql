@@ -281,6 +281,63 @@ revoke all on function public.jbm_update_assigned_task(uuid,text,text) from publ
 grant execute on function public.jbm_update_assigned_task(uuid,text,text) to authenticated;
 
 
+
+-- Upgrade legacy authorization helpers to recognize explicitly delegated
+-- SUB_ADMIN accounts. Branch membership remains independently enforced.
+create or replace function public.can_access_store(p_store_id uuid)
+returns boolean language sql stable security definer
+set search_path = pg_catalog, public
+as $fn$
+ select auth.uid() is not null
+ and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_verified=true and p.is_active=true)
+ and (
+  public.is_primary_owner()
+  or exists(select 1 from public.profiles p join public.admin_store_access a on a.user_id=p.id
+    where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN') and a.store_id=p_store_id)
+  or exists(select 1 from public.profiles p where p.id=auth.uid()
+    and p.role='STAFF' and p.assigned_store_id=p_store_id)
+ );
+$fn$;
+
+create or replace function public.has_module_access(p_permission text)
+returns boolean language sql stable security definer
+set search_path = pg_catalog, public
+as $fn$
+ select public.is_primary_owner()
+ or (
+  public.is_verified_user()
+  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role in ('MAIN_ADMIN','SUB_ADMIN'))
+  and exists(select 1 from public.admin_permissions ap where ap.user_id=auth.uid() and ap.permission_key=p_permission)
+ )
+ or (
+  public.is_verified_user()
+  and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='STAFF'
+   and case p_permission
+    when 'dashboard_view' then p.perm_view_dashboard
+    when 'billing_view' then p.perm_billing
+    when 'billing_manage' then p.perm_billing
+    when 'stock_in' then p.perm_stock_in
+    when 'stock_out' then p.perm_billing
+    when 'inventory_view' then p.perm_view_dashboard
+    when 'inventory_manage' then p.perm_stock_in
+    when 'landed_cost_view' then p.perm_view_landed_cost
+    when 'selling_price_view' then p.perm_view_selling_price
+    when 'hrms_view' then p.perm_hrms_rent
+    when 'expenses_manage' then p.perm_hrms_rent
+    when 'audit_logs_view' then p.perm_audit_logs
+    when 'branches_view' then p.perm_view_dashboard
+    when 'branches_manage' then p.perm_manage_branches
+    when 'staff_manage' then p.perm_manage_users
+    else false
+   end
+  )
+ );
+$fn$;
+revoke all on function public.can_access_store(uuid) from public,anon;
+revoke all on function public.has_module_access(text) from public,anon;
+grant execute on function public.can_access_store(uuid) to authenticated;
+grant execute on function public.has_module_access(text) to authenticated;
+
 -- Bridge the existing profile permission flags into the new explicit,
 -- branch-scoped permission records. This is a one-time snapshot; later grants
 -- should be managed through the admin permission workflow.
@@ -292,8 +349,6 @@ cross join lateral (
  ('dashboard_view',p.perm_view_dashboard),
  ('billing_view',p.perm_billing),
  ('billing_manage',p.perm_billing),
- ('billing_discount_apply',p.perm_billing),
- ('billing_discount_approve',p.perm_billing),
  ('stock_in',p.perm_stock_in),
  ('inventory_view',p.perm_view_dashboard),
  ('inventory_manage',p.perm_stock_in),
