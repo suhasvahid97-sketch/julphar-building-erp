@@ -26,7 +26,7 @@ type Payment = {
 const money = (value: number) =>
   new Intl.NumberFormat("en-AE", { style: "currency", currency: "AED" }).format(value);
 
-export default function BillingPaymentsWorkspace({ storeId }: { storeId: string }) {
+export default function BillingPaymentsWorkspace({ storeId, canManage }: { storeId: string; canManage: boolean }) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [selectedInvoice, setSelectedInvoice] = useState("");
@@ -141,7 +141,7 @@ export default function BillingPaymentsWorkspace({ storeId }: { storeId: string 
       {notice && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
 
       <div className="grid gap-5 xl:grid-cols-5">
-        <form onSubmit={recordPayment} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 xl:col-span-2">
+        {canManage && <form onSubmit={recordPayment} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 xl:col-span-2">
           <h4 className="font-semibold">Receive Payment</h4>
           <label className="block text-xs font-medium text-slate-600">Invoice
             <select value={selectedInvoice} onChange={(event) => setSelectedInvoice(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -169,9 +169,9 @@ export default function BillingPaymentsWorkspace({ storeId }: { storeId: string 
             <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
           </label>
           <button disabled={saving || !selectedInvoice || balance <= 0} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving payment…" : "Record payment"}</button>
-        </form>
+        </form>}
 
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white xl:col-span-3">
+        <div className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${canManage ? "xl:col-span-3" : "xl:col-span-5"}`}>
           <div className="border-b border-slate-200 px-5 py-4"><h4 className="font-semibold">Invoice balances</h4></div>
           {loading ? <p className="p-5 text-sm text-slate-500">Loading invoices…</p> : (
             <div className="overflow-x-auto">
