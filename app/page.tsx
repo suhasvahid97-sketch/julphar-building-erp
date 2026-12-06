@@ -131,6 +131,8 @@ export default function Home() {
   const [invoiceSaving, setInvoiceSaving] = useState(false);
   const [isMasterOwner, setIsMasterOwner] = useState(false);
   const [delegatedPermissions, setDelegatedPermissions] = useState<Record<string, boolean>>({});
+  const [adminGrantPermission, setAdminGrantPermission] = useState("billing_manage");
+  const [adminGrantStore, setAdminGrantStore] = useState("");
 
   useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
 
@@ -393,6 +395,25 @@ export default function Home() {
     await supabase.auth.signOut();
     setSession(null);
     setCurrentUserProfile(null);
+  }
+
+  async function grantAdminPermission(userId: string, permissionKey: string, grant: boolean) {
+    if (!isMasterOwner) return notify("Only the Master Owner can change Main Admin permissions.");
+    const rpc = grant ? "owner_grant_admin_permission" : "owner_revoke_admin_permission";
+    const { error } = await supabase.rpc(rpc, { p_user_id: userId, p_permission_key: permissionKey });
+    if (error) return notify("Permission update failed: " + error.message);
+    notify(grant ? "Main Admin module permission granted." : "Main Admin module permission revoked.");
+    await fetchAllData();
+  }
+
+  async function grantAdminStore(userId: string, storeId: string, grant: boolean) {
+    if (!isMasterOwner) return notify("Only the Master Owner can change Main Admin branch access.");
+    if (!storeId) return notify("Select a branch first.");
+    const rpc = grant ? "owner_grant_admin_store" : "owner_revoke_admin_store";
+    const { error } = await supabase.rpc(rpc, { p_user_id: userId, p_store_id: storeId });
+    if (error) return notify("Branch access update failed: " + error.message);
+    notify(grant ? "Branch access granted." : "Branch access revoked.");
+    await fetchAllData();
   }
 
   async function updateUserProfile(
@@ -2017,6 +2038,8 @@ export default function Home() {
                         <th className="px-2 py-3 text-center">Stock In</th>
                         <th className="px-2 py-3 text-center">HRMS/Rent</th>
                         <th className="px-2 py-3 text-center">Stores</th>
+                        <th className="px-2 py-3 text-center">Module Grant</th>
+                        <th className="px-2 py-3 text-center">Branch Grant</th>
                         <th className="px-2 py-3 text-center">
                           Share Admin
                         </th>
@@ -2120,6 +2143,66 @@ export default function Home() {
                               />
                             </td>
                           ))}
+                          <td className="px-2 py-3">
+                            {isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? (
+                              <div className="flex min-w-52 flex-col gap-1">
+                                <select value={adminGrantPermission} onChange={(e) => setAdminGrantPermission(e.target.value)} className="rounded border px-2 py-1 text-xs">
+                                  <option value="dashboard_view">Dashboard</option>
+                                  <option value="billing_view">Billing view</option>
+                                  <option value="billing_manage">Billing manage</option>
+                                  <option value="billing_discount_apply">Discount apply</option>
+                                  <option value="billing_discount_approve">Discount approve</option>
+                                  <option value="stock_in">Stock in</option>
+                                  <option value="stock_out">Stock out</option>
+                                  <option value="inventory_view">Inventory view</option>
+                                  <option value="inventory_manage">Inventory manage</option>
+                                  <option value="landed_cost_view">Landed cost view</option>
+                                  <option value="selling_price_view">Selling price view</option>
+                                  <option value="pricing_view">Price book view</option>
+                                  <option value="pricing_manage">Price manage</option>
+                                  <option value="pricing_policy_manage">Minimum price policy</option>
+                                  <option value="purchasing_view">Purchasing view</option>
+                                  <option value="purchasing_manage">Purchasing manage</option>
+                                  <option value="employees_view">Employees view</option>
+                                  <option value="employees_manage">Employees manage</option>
+                                  <option value="attendance_view">Attendance view</option>
+                                  <option value="attendance_manage">Attendance manage</option>
+                                  <option value="leave_view">Leave view</option>
+                                  <option value="leave_request">Leave request</option>
+                                  <option value="leave_approve">Leave approve</option>
+                                  <option value="shifts_view">Shifts view</option>
+                                  <option value="shifts_manage">Shifts manage</option>
+                                  <option value="tasks_view">Tasks view</option>
+                                  <option value="tasks_manage">Tasks manage</option>
+                                  <option value="expenses_manage">Expenses manage</option>
+                                  <option value="documents_view">Documents view</option>
+                                  <option value="documents_manage">Documents manage</option>
+                                  <option value="branches_view">Branches view</option>
+                                  <option value="branches_manage">Branches manage</option>
+                                  <option value="staff_manage">Staff manage</option>
+                                  <option value="audit_logs_view">Audit logs</option>
+                                </select>
+                                <div className="flex gap-1">
+                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermission,true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
+                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermission,false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
+                                </div>
+                              </div>
+                            ) : "—"}
+                          </td>
+                          <td className="px-2 py-3">
+                            {isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? (
+                              <div className="flex min-w-44 flex-col gap-1">
+                                <select value={adminGrantStore} onChange={(e) => setAdminGrantStore(e.target.value)} className="rounded border px-2 py-1 text-xs">
+                                  <option value="">Choose branch</option>
+                                  {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
+                                </select>
+                                <div className="flex gap-1">
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStore,true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStore,false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
+                                </div>
+                              </div>
+                            ) : "—"}
+                          </td>
                           <td className="px-2 py-4 text-center">{isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? <button onClick={async () => { if (!window.confirm("Revoke this Main Admin access now? Their account will be deactivated and branch/module grants removed.")) return; const { error } = await supabase.rpc("owner_revoke_main_admin", { p_user_id: user.id, p_reason: "Revoked by Master Owner from Admin & Permissions" }); if (error) notify("Revocation failed: " + error.message); else { notify("Main Admin access revoked."); fetchAllData(); } }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700">Revoke access</button> : "—"}</td>
                         </tr>
                       ))}
