@@ -1440,7 +1440,6 @@ export default function Home() {
             {activeTab === "Price Management" && (canViewSellingPrice || isMainAdmin) && (
               <PricingWorkspace
                 storeId={selectedStoreId}
-                canManage={isMainAdmin || canManageUsers}
               />
             )}
 
