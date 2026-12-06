@@ -1045,19 +1045,19 @@ export default function Home() {
                 {statusMessage}
               </div>
             )}
-            {permissionEngineStatus === "missing" && !isMasterAdminOwner && (
+            {permissionEngineStatus === "missing" && !isMainAdmin && (
               <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
                 <p className="font-semibold">ERP database permission upgrade is not installed.</p>
                 <p className="mt-1">Stock-in and billing are protected by database permissions. The staged Supabase migration must be tested and applied before delegated administrators or staff can use these operations. Do not bypass this check or write stock directly from the browser.</p>
               </div>
             )}
-            {permissionEngineStatus === "denied" && !isMasterAdminOwner && (
+            {permissionEngineStatus === "denied" && !isMainAdmin && (
               <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
                 <p className="font-semibold">This account has no access to the selected branch.</p>
                 <p className="mt-1">The Master Owner must grant this administrator access to the branch and the required modules. An unassigned branch does not mean access to every branch.</p>
               </div>
             )}
-            {permissionEngineStatus === "ready" && !isMasterAdminOwner && currentUserProfile && (
+            {permissionEngineStatus === "ready" && !isMainAdmin && currentUserProfile && (
               (!delegatedPermissions.billing_manage && !currentUserProfile.perm_billing) ||
               (!delegatedPermissions.stock_in && !currentUserProfile.perm_stock_in)
             ) && (
