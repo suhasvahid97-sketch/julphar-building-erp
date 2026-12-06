@@ -818,6 +818,18 @@ begin
  delete from public.admin_permissions where user_id=p_user_id;
  delete from public.admin_store_access where user_id=p_user_id;
  delete from public.user_store_permissions where user_id=p_user_id;
+ update public.profiles
+ set assigned_store_id=null,
+     perm_view_dashboard=false,
+     perm_billing=false,
+     perm_stock_in=false,
+     perm_view_landed_cost=false,
+     perm_view_selling_price=false,
+     perm_hrms_rent=false,
+     perm_audit_logs=false,
+     perm_manage_branches=false,
+     perm_manage_users=false
+ where id=p_user_id;
  insert into public.admin_permission_audit(actor_id,target_user_id,action,details)
  values(auth.uid(),p_user_id,'MAIN_ADMIN_ACCESS_REVOKED',
   jsonb_build_object('reason',nullif(trim(p_reason),''),'revoked_at',now()));
