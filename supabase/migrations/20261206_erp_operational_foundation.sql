@@ -699,8 +699,13 @@ create policy "Profile view" on public.profiles for select to authenticated
   or public.is_primary_owner()
   or (
    assigned_store_id is not null
-   and public.can_access_store(assigned_store_id)
-   and public.has_module_access('staff_manage')
+   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+  )
+  or exists(
+   select 1 from public.admin_store_access asa
+   where asa.user_id=auth.uid()
+     and asa.store_id=profiles.assigned_store_id
+     and public.jbm_has_permission(asa.store_id,'staff_manage')
   )
  );
 
@@ -1802,17 +1807,44 @@ create policy owner_and_authorized_admin_update_profiles on public.profiles
   public.is_primary_owner()
   or (
    assigned_store_id is not null
-   and public.can_access_store(assigned_store_id)
-   and public.has_module_access('staff_manage')
+   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+  )
+  or exists(
+   select 1 from public.admin_store_access asa
+   where asa.user_id=auth.uid()
+     and asa.store_id=profiles.assigned_store_id
+     and public.jbm_has_permission(asa.store_id,'staff_manage')
   )
  )
  with check (
   public.is_primary_owner()
   or (
    assigned_store_id is not null
-   and public.can_access_store(assigned_store_id)
-   and public.has_module_access('staff_manage')
+   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+  )
+  or exists(
+   select 1 from public.admin_store_access asa
+   where asa.user_id=auth.uid()
+     and asa.store_id=profiles.assigned_store_id
+     and public.jbm_has_permission(asa.store_id,'staff_manage')
   )
  );
+
+
+-- Restrict helper RPCs to authenticated users; keep only required helpers callable.
+revoke all on function public.get_my_role() from public,anon;
+revoke all on function public.get_my_store() from public,anon;
+revoke all on function public.has_admin_permission(text) from public,anon;
+revoke all on function public.is_active_verified_user() from public,anon;
+revoke all on function public.is_main_admin() from public,anon;
+revoke all on function public.is_primary_owner() from public,anon;
+revoke all on function public.is_verified_user() from public,anon;
+grant execute on function public.get_my_role() to authenticated;
+grant execute on function public.get_my_store() to authenticated;
+grant execute on function public.has_admin_permission(text) to authenticated;
+grant execute on function public.is_active_verified_user() to authenticated;
+grant execute on function public.is_main_admin() to authenticated;
+grant execute on function public.is_primary_owner() to authenticated;
+grant execute on function public.is_verified_user() to authenticated;
 
 commit;
