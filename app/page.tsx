@@ -131,6 +131,7 @@ export default function Home() {
   const [invoiceSaving, setInvoiceSaving] = useState(false);
   const [isMasterOwner, setIsMasterOwner] = useState(false);
   const [delegatedPermissions, setDelegatedPermissions] = useState<Record<string, boolean>>({});
+  const [permissionEngineStatus, setPermissionEngineStatus] = useState<"idle" | "checking" | "ready" | "missing" | "denied">("idle");
   const [adminGrantPermission, setAdminGrantPermission] = useState("billing_manage");
   const [adminGrantStore, setAdminGrantStore] = useState("");
 
@@ -139,11 +140,33 @@ export default function Home() {
   useEffect(() => {
     let active = true;
     const keys = ["dashboard_view","billing_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","pricing_view","tasks_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
-    if (!session?.user?.id || !selectedStoreId) { setDelegatedPermissions({}); return; }
-    Promise.all(keys.map(async (key) => {
-      const { data, error } = await supabase.rpc("jbm_has_permission", { p_store_id: selectedStoreId, p_permission_key: key });
-      return [key, !error && data === true] as const;
-    })).then((entries) => { if (active) setDelegatedPermissions(Object.fromEntries(entries)); });
+    if (!session?.user?.id || !selectedStoreId) {
+      setDelegatedPermissions({});
+      setPermissionEngineStatus("idle");
+      return () => { active = false; };
+    }
+    setPermissionEngineStatus("checking");
+    void (async () => {
+      const [branchResult, permissionResults] = await Promise.all([
+        supabase.rpc("jbm_can_access_store", { p_store_id: selectedStoreId }),
+        Promise.all(keys.map(async (key) => {
+          const { data, error } = await supabase.rpc("jbm_has_permission", { p_store_id: selectedStoreId, p_permission_key: key });
+          return { key, allowed: !error && data === true, error };
+        })),
+      ]);
+      if (!active) return;
+      setDelegatedPermissions(Object.fromEntries(permissionResults.map(({ key, allowed }) => [key, allowed])));
+      const errors = [branchResult.error, ...permissionResults.map((entry) => entry.error)].filter(Boolean);
+      const migrationMissing = errors.some((error) =>
+        error?.code === "PGRST202" ||
+        /could not find the function|function .* does not exist|schema cache/i.test(error?.message || "")
+      );
+      if (migrationMissing || errors.length > 0) {
+        setPermissionEngineStatus("missing");
+      } else {
+        setPermissionEngineStatus(branchResult.data === true ? "ready" : "denied");
+      }
+    })();
     return () => { active = false; };
   }, [session?.user?.id, selectedStoreId, isMasterOwner]);
 
