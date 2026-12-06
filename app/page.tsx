@@ -2189,7 +2189,7 @@ export default function Home() {
                             </td>
                           ))}
                           <td className="px-2 py-3">
-                            {isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? (
+                            {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
                               <div className="flex min-w-52 flex-col gap-1">
                                 <select value={adminGrantPermission} onChange={(e) => setAdminGrantPermission(e.target.value)} className="rounded border px-2 py-1 text-xs">
                                   <option value="dashboard_view">Dashboard</option>
@@ -2235,7 +2235,7 @@ export default function Home() {
                             ) : "—"}
                           </td>
                           <td className="px-2 py-3">
-                            {isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? (
+                            {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
                               <div className="flex min-w-44 flex-col gap-1">
                                 <select value={adminGrantStore} onChange={(e) => setAdminGrantStore(e.target.value)} className="rounded border px-2 py-1 text-xs">
                                   <option value="">Choose branch</option>
@@ -2248,7 +2248,7 @@ export default function Home() {
                               </div>
                             ) : "—"}
                           </td>
-                          <td className="px-2 py-4 text-center">{isMasterOwner && user.role === "MAIN_ADMIN" && user.id !== currentUserProfile?.id ? <button onClick={async () => { if (!window.confirm("Revoke this Main Admin access now? Their account will be deactivated and branch/module grants removed.")) return; const { error } = await supabase.rpc("owner_revoke_main_admin", { p_user_id: user.id, p_reason: "Revoked by Master Owner from Admin & Permissions" }); if (error) notify("Revocation failed: " + error.message); else { notify("Main Admin access revoked."); fetchAllData(); } }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700">Revoke access</button> : "—"}</td>
+                          <td className="px-2 py-4 text-center">{isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? <button onClick={async () => { if (!window.confirm("Revoke this Main Admin access now? Their account will be deactivated and branch/module grants removed.")) return; const { error } = await supabase.rpc("owner_revoke_main_admin", { p_user_id: user.id, p_reason: "Revoked by Master Owner from Admin & Permissions" }); if (error) notify("Revocation failed: " + error.message); else { notify("Main Admin access revoked."); fetchAllData(); } }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700">Revoke access</button> : "—"}</td>
                         </tr>
                       ))}
                     </tbody>
