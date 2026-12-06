@@ -136,7 +136,7 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
-    const keys = ["dashboard_view","billing_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
+    const keys = ["dashboard_view","billing_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","pricing_view","tasks_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
     if (!session?.user?.id || !selectedStoreId) { setDelegatedPermissions({}); return; }
     Promise.all(keys.map(async (key) => {
       const { data, error } = await supabase.rpc("jbm_has_permission", { p_store_id: selectedStoreId, p_permission_key: key });
@@ -821,6 +821,8 @@ export default function Home() {
   const isMainAdmin = currentUserProfile?.role === "MAIN_ADMIN" && isMasterOwner;
   const canViewLandedCost = isMainAdmin || delegatedPermissions.landed_cost_view === true || Boolean(currentUserProfile?.perm_view_landed_cost);
   const canViewSellingPrice = isMainAdmin || delegatedPermissions.selling_price_view === true || Boolean(currentUserProfile?.perm_view_selling_price);
+  const canViewPriceBook = canViewSellingPrice || delegatedPermissions.pricing_view === true;
+  const canViewTasks = isMainAdmin || delegatedPermissions.tasks_view === true || delegatedPermissions.tasks_manage === true;
   const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || Boolean(currentUserProfile?.perm_billing);
   const canViewBilling = canBilling || delegatedPermissions.billing_view === true;
   const canApplyDiscount = isMainAdmin || (delegatedPermissions.billing_discount_apply === true && delegatedPermissions.billing_discount_approve === true);
@@ -836,8 +838,8 @@ export default function Home() {
     { name: "Billing", icon: Receipt, allowed: canViewBilling },
     { name: "Inventory", icon: Boxes, allowed: true },
     { name: "Stock In", icon: Truck, allowed: canStockIn },
-    { name: "Price Management", icon: Wallet, allowed: canViewSellingPrice || isMainAdmin },
-    { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent || isMainAdmin },
+    { name: "Price Management", icon: Wallet, allowed: canViewPriceBook },
+    { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent || canViewTasks },
     { name: "Documents", icon: Package, allowed: canViewDocuments },
     { name: "Branches", icon: Store, allowed: canManageBranches },
     { name: "Admin & Permissions", icon: ShieldCheck, allowed: canManageUsers },
@@ -1466,7 +1468,7 @@ export default function Home() {
               </>
             )}
 
-            {activeTab === "Price Management" && (canViewSellingPrice || isMainAdmin) && (
+            {activeTab === "Price Management" && canViewPriceBook && (
               <PricingWorkspace
                 storeId={selectedStoreId}
               />
@@ -1791,7 +1793,7 @@ export default function Home() {
             )}
 
             {/* 5. EMPLOYEES & HRMS */}
-            {activeTab === "Employees & HRMS" && canHrmsRent && (
+            {activeTab === "Employees & HRMS" && (canHrmsRent || canViewTasks) && (
               <>
               <div className="grid gap-6 lg:grid-cols-3">
                 <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
