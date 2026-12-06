@@ -83,10 +83,9 @@ type StockTransaction = {
   customer_trn: string | null;
   txn_type: "IN" | "OUT";
   quantity: number;
-  sale_price_aed: number;
+  unit_sale_price: number;
   subtotal_aed: number;
   vat_amount_aed: number;
-  total_amount_aed: number;
   customer_or_supplier: string | null;
   created_at: string;
 };
@@ -94,11 +93,11 @@ type StockTransaction = {
 type ExpenseHrmsItem = {
   id: string;
   store_id: string;
-  category: "RENT" | "SALARY" | "TRANSPORT" | "UTILITY" | "OTHER";
+  category: "SHOP_RENT" | "STAFF_SALARY" | "UTILITIES" | "OTHER";
   title: string;
   staff_name: string | null;
   amount: number;
-  expense_date: string;
+  expense_month: string;
 };
 
 export default function Home() {
@@ -169,8 +168,8 @@ export default function Home() {
   const [newBranchName, setNewBranchName] = useState("");
   const [newBranchLocation, setNewBranchLocation] = useState("");
   const [expCategory, setExpCategory] = useState<
-    "RENT" | "SALARY" | "TRANSPORT" | "UTILITY" | "OTHER"
-  >("SALARY");
+    "SHOP_RENT" | "STAFF_SALARY" | "UTILITIES" | "OTHER"
+  >("STAFF_SALARY");
   const [expTitle, setExpTitle] = useState("");
   const [expStaffName, setExpStaffName] = useState("");
   const [expAmount, setExpAmount] = useState("");
@@ -281,7 +280,7 @@ export default function Home() {
         .from("expenses_hrms")
         .select("*")
         .eq("store_id", effectiveStoreId)
-        .order("expense_date", { ascending: false }),
+        .order("expense_month", { ascending: false }),
     ]);
 
     if (inventoryError) notify(`Could not load inventory: ${inventoryError.message}`);
@@ -529,8 +528,8 @@ export default function Home() {
       title: expTitle.trim(),
       staff_name: expStaffName.trim() || null,
       amount: amt,
-      expense_date: expDate,
-      created_by: session.user.id,
+      expense_month: expDate.slice(0, 7),
+      recorded_by: session.user.id,
     });
 
     if (error) return notify(`Error: ${error.message}`);
@@ -806,7 +805,7 @@ export default function Home() {
   );
   const totalSalesAed = transactions
     .filter((t) => t.txn_type === "OUT")
-    .reduce((sum, t) => sum + Number(t.total_amount_aed), 0);
+    .reduce((sum, t) => sum + Number(t.subtotal_aed || 0) + Number(t.vat_amount_aed || 0), 0);
   const totalVatCollected = transactions
     .filter((t) => t.txn_type === "OUT")
     .reduce((sum, t) => sum + Number(t.vat_amount_aed || 0), 0);
@@ -1730,11 +1729,10 @@ export default function Home() {
                         onChange={(e) => setExpCategory(e.target.value as any)}
                         className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                       >
-                        <option value="SALARY">Staff Salary</option>
-                        <option value="RENT">Monthly Shop Rent</option>
-                        <option value="TRANSPORT">Vehicle / Transport</option>
-                        <option value="UTILITY">FEWA / Electricity / Water</option>
-                        <option value="OTHER">Other Operational Cost</option>
+                        <option value="STAFF_SALARY">Staff Salary</option>
+                        <option value="SHOP_RENT">Monthly Shop Rent</option>
+                        <option value="UTILITIES">Utilities / Electricity / Water</option>
+                        <option value="OTHER">Transport / Other Operational Cost</option>
                       </select>
                     </div>
                     <div>
@@ -1817,7 +1815,7 @@ export default function Home() {
                         {expenses.map((exp) => (
                           <tr key={exp.id}>
                             <td className="px-5 py-3.5 text-xs text-slate-500">
-                              {exp.expense_date}
+                              {exp.expense_month}
                             </td>
                             <td className="px-5 py-3.5">{exp.category}</td>
                             <td className="px-5 py-3.5 font-medium">
