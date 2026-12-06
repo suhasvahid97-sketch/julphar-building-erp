@@ -133,19 +133,12 @@ export default function OperationsWorkspace({ storeId, profileId }: { storeId: s
     else { setNotice(`${task.task_number} updated.`); await load(); }
   }
 
-  async function punch(employee: Employee, type: "IN" | "OUT") {
+  async function punch(_employee: Employee, type: "IN" | "OUT") {
     setError(""); setNotice("");
-    const today = new Date().toISOString().slice(0,10);
-    const existing = attendance.find((row) => row.employee_id === employee.id && row.work_date === today);
-    if (type === "OUT" && !existing?.check_in_at) return setError("Check-in is required before check-out.");
-    const payload = type === "IN"
-      ? { store_id: storeId, employee_id: employee.id, work_date: today, check_in_at: new Date().toISOString(), attendance_status: "PRESENT", recorded_by: profileId }
-      : { check_out_at: new Date().toISOString() };
-    const query = supabase.from("employee_attendance");
-    const result = existing
-      ? await query.update(payload).eq("id", existing.id)
-      : await query.insert(payload);
-    if (result.error) setError(result.error.message);
+    const { error: rpcError } = await supabase.rpc("jbm_record_my_attendance", {
+      p_action: type,
+    });
+    if (rpcError) setError(rpcError.message);
     else { setNotice(type === "IN" ? "Attendance check-in recorded." : "Attendance check-out recorded."); await load(); }
   }
 
