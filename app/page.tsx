@@ -1371,9 +1371,9 @@ export default function Home() {
                           <span>AED {cartSubtotal.toFixed(2)}</span>
                         </div>
                         <div className="mb-3 space-y-2 rounded-lg border border-slate-200 p-3">
-                          {canApplyDiscount && <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
+                          {canApplyDiscount && {canApplyDiscount ? <label className="block text-xs font-semibold text-slate-600">Invoice discount (AED)
                             <input type="number" min="0" max={cartGrossSubtotal} step="0.01" value={billDiscount} onChange={(e) => setBillDiscount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-                          </label>}
+                          </label> : <p className="text-xs text-slate-500">Discount entry requires separate apply and approval permissions.</p>}}
                           {requestedDiscount > 0 && <label className="block text-xs font-semibold text-slate-600">Discount reason (required)
                             <input value={billDiscountReason} onChange={(e) => setBillDiscountReason(e.target.value)} placeholder="Reason and customer approval reference" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                           </label>}
@@ -1614,7 +1614,11 @@ export default function Home() {
                       </label>
                       <select
                         value={selectedItemId}
-                        onChange={(e) => setSelectedItemId(e.target.value)}
+                        onChange={(e) => {
+                          setSelectedItemId(e.target.value);
+                          const selected = inventory.find((item) => item.id === e.target.value);
+                          if (selected && (isMasterOwner || delegatedPermissions.pricing_manage === true)) setSalePrice(String(selected.sale_price));
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                       >
                         {inventory.map((item) => (
@@ -1768,8 +1772,10 @@ export default function Home() {
                         step="0.01"
                         required
                         value={salePrice}
+                        disabled={!isMasterOwner && delegatedPermissions.pricing_manage !== true}
                         onChange={(e) => setSalePrice(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                        placeholder={!isMasterOwner && delegatedPermissions.pricing_manage !== true ? "Price managed by authorized admin" : "Selling price"}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                       />
                     </div>
                   </div>
