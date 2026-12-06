@@ -130,8 +130,20 @@ export default function Home() {
   const [statusMessage, setStatusMessage] = useState("");
   const [invoiceSaving, setInvoiceSaving] = useState(false);
   const [isMasterOwner, setIsMasterOwner] = useState(false);
+  const [delegatedPermissions, setDelegatedPermissions] = useState<Record<string, boolean>>({});
 
   useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
+
+  useEffect(() => {
+    let active = true;
+    const keys = ["dashboard_view","billing_manage","stock_in","inventory_view","landed_cost_view","selling_price_view","hrms_view","expenses_manage","branches_view","branches_manage","staff_manage","audit_logs_view","documents_view","documents_manage","pricing_manage","pricing_policy_manage","employees_manage","tasks_manage","leave_approve","attendance_view","attendance_manage","purchasing_manage","billing_discount_apply","billing_discount_approve"];
+    if (!session?.user?.id || !selectedStoreId) { setDelegatedPermissions({}); return; }
+    Promise.all(keys.map(async (key) => {
+      const { data, error } = await supabase.rpc("jbm_has_permission", { p_store_id: selectedStoreId, p_permission_key: key });
+      return [key, !error && data === true] as const;
+    })).then((entries) => { if (active) setDelegatedPermissions(Object.fromEntries(entries)); });
+    return () => { active = false; };
+  }, [session?.user?.id, selectedStoreId, isMasterOwner]);
 
   // Multi-Item UAE VAT Billing State
   const [selectedBillItemId, setSelectedBillItemId] = useState("");
@@ -806,19 +818,14 @@ export default function Home() {
   // ==========================================================================
   // 3. VERIFIED USER ERP (DYNAMICALLY FILTERED BY ADMIN-ASSIGNED PERMISSIONS)
   // ==========================================================================
-  const isMainAdmin = currentUserProfile?.role === "MAIN_ADMIN";
-  const canViewLandedCost =
-    isMainAdmin || Boolean(currentUserProfile?.perm_view_landed_cost);
-  const canViewSellingPrice =
-    isMainAdmin || Boolean(currentUserProfile?.perm_view_selling_price);
-  const canBilling = isMainAdmin || Boolean(currentUserProfile?.perm_billing);
-  const canStockIn = isMainAdmin || Boolean(currentUserProfile?.perm_stock_in);
-  const canHrmsRent =
-    isMainAdmin || Boolean(currentUserProfile?.perm_hrms_rent);
-  const canManageBranches =
-    isMainAdmin || Boolean(currentUserProfile?.perm_manage_branches);
-  const canManageUsers =
-    isMainAdmin || Boolean(currentUserProfile?.perm_manage_users);
+  const isMainAdmin = currentUserProfile?.role === "MAIN_ADMIN" && isMasterOwner;
+  const canViewLandedCost = isMainAdmin || delegatedPermissions.landed_cost_view === true || Boolean(currentUserProfile?.perm_view_landed_cost);
+  const canViewSellingPrice = isMainAdmin || delegatedPermissions.selling_price_view === true || Boolean(currentUserProfile?.perm_view_selling_price);
+  const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || delegatedPermissions.billing_view === true || Boolean(currentUserProfile?.perm_billing);
+  const canStockIn = isMainAdmin || delegatedPermissions.stock_in === true || Boolean(currentUserProfile?.perm_stock_in);
+  const canHrmsRent = isMainAdmin || delegatedPermissions.hrms_view === true || delegatedPermissions.employees_view === true || Boolean(currentUserProfile?.perm_hrms_rent);
+  const canManageBranches = isMainAdmin || delegatedPermissions.branches_manage === true || Boolean(currentUserProfile?.perm_manage_branches);
+  const canManageUsers = isMainAdmin || delegatedPermissions.staff_manage === true || Boolean(currentUserProfile?.perm_manage_users);
 
   const visibleMenu = [
     { name: "Dashboard", icon: LayoutDashboard, allowed: true },
