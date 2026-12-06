@@ -1045,6 +1045,27 @@ export default function Home() {
                 {statusMessage}
               </div>
             )}
+            {permissionEngineStatus === "missing" && !isMasterAdminOwner && (
+              <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                <p className="font-semibold">ERP database permission upgrade is not installed.</p>
+                <p className="mt-1">Stock-in and billing are protected by database permissions. The staged Supabase migration must be tested and applied before delegated administrators or staff can use these operations. Do not bypass this check or write stock directly from the browser.</p>
+              </div>
+            )}
+            {permissionEngineStatus === "denied" && !isMasterAdminOwner && (
+              <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                <p className="font-semibold">This account has no access to the selected branch.</p>
+                <p className="mt-1">The Master Owner must grant this administrator access to the branch and the required modules. An unassigned branch does not mean access to every branch.</p>
+              </div>
+            )}
+            {permissionEngineStatus === "ready" && !isMasterAdminOwner && currentUserProfile && (
+              (!delegatedPermissions.billing_manage && !currentUserProfile.perm_billing) ||
+              (!delegatedPermissions.stock_in && !currentUserProfile.perm_stock_in)
+            ) && (
+              <div role="status" className="mb-5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950">
+                <p className="font-semibold">Branch access is active, but some operations are not enabled.</p>
+                <p className="mt-1">Ask the Master Owner to enable the missing Billing or Stock In module for this account.</p>
+              </div>
+            )}
 
             {/* 1. DASHBOARD */}
             {activeTab === "Dashboard" && (
@@ -2123,7 +2144,8 @@ export default function Home() {
 
                           <td className="px-3 py-4">
                             <select
-                              disabled={!isMasterOwner && user.role === "MAIN_ADMIN"}
+                              disabled={user.id === currentUserProfile?.id || (!isMasterOwner && user.role === "MAIN_ADMIN")}
+                              title={user.role === "MAIN_ADMIN" ? "Additional Main Admins receive explicit branch grants below" : "A Sub Admin or Staff account needs one assigned branch"}
                               value={user.assigned_store_id || ""}
                               onChange={(e) =>
                                 updateUserProfile(user.id, {
@@ -2132,7 +2154,7 @@ export default function Home() {
                               }
                               className="rounded border border-slate-200 bg-white px-2 py-1"
                             >
-                              <option value="">All Branches</option>
+                              <option value="">{user.role === "MAIN_ADMIN" ? "Use explicit branch grants" : "Unassigned — no branch access"}</option>
                               {stores.map((s) => (
                                 <option key={s.id} value={s.id}>
                                   {s.name}
