@@ -848,6 +848,25 @@ $revoke_admin$;
 revoke all on function public.owner_revoke_main_admin(uuid,text) from public,anon;
 grant execute on function public.owner_revoke_main_admin(uuid,text) to authenticated;
 
+-- Profile visibility for delegated branch managers.
+-- A manager can see only profiles attached to a branch where staff_manage is granted.
+drop policy if exists "Profile view" on public.profiles;
+create policy "Profile view" on public.profiles for select to authenticated
+ using (
+  id=auth.uid()
+  or public.is_primary_owner()
+  or (
+   assigned_store_id is not null
+   and public.jbm_has_permission(assigned_store_id,'staff_manage')
+  )
+  or exists (
+   select 1 from public.admin_store_access asa
+   where asa.user_id=auth.uid()
+     and asa.store_id=profiles.assigned_store_id
+     and public.jbm_has_permission(asa.store_id,'staff_manage')
+  )
+ );
+
 -- Public helpers reveal no protected records, but must not be callable as anon.
 revoke all on function public.can_access_store(uuid) from public,anon;
 revoke all on function public.has_module_access(text) from public,anon;
