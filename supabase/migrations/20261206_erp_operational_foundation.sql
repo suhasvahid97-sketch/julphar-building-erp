@@ -245,6 +245,9 @@ alter table public.sales_invoice_items
  add column if not exists discount_amount_aed numeric(14,2) not null default 0 check(discount_amount_aed>=0);
 
 
+-- Optional material description used by the inventory catalogue and stock-in form.
+alter table public.inventory add column if not exists description text;
+
 -- Price governance: retain minimum selling price and immutable change history.
 alter table public.inventory
  add column if not exists minimum_sale_price numeric(12,2) not null default 0
@@ -1408,12 +1411,12 @@ BEGIN
     END IF;
 
     INSERT INTO public.inventory (
-      store_id, sku, item_name, unit, current_stock, min_stock_alert,
+      store_id, sku, item_name, description, unit, current_stock, min_stock_alert,
       base_purchase_price, transport_cost_per_unit, labor_cost_per_unit,
       true_landed_cost, base_cost, transport_cost, labor_cost,
       sale_price, unsold_stock_value, updated_at
     ) VALUES (
-      p_store_id, v_sku, v_name, v_unit, 0, v_min_alert,
+      p_store_id, v_sku, v_name, NULLIF(trim(COALESCE(p_new_item->>'description','')),''), v_unit, 0, v_min_alert,
       0, 0, 0, 0, 0, 0, 0, v_sale, 0, now()
     ) RETURNING id INTO v_item_id;
   ELSE
