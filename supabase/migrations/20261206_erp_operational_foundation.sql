@@ -848,6 +848,109 @@ $revoke_admin$;
 revoke all on function public.owner_revoke_main_admin(uuid,text) from public,anon;
 grant execute on function public.owner_revoke_main_admin(uuid,text) to authenticated;
 
+-- The Master Owner may delegate explicit module and branch grants to Main Admins
+-- and Sub Admins. All grants remain constrained by jbm_can_access_store().
+create or replace function public.owner_grant_admin_permission(p_user_id uuid,p_permission_key text)
+returns void language plpgsql security definer
+set search_path=pg_catalog,public
+as $grant$
+begin
+ if auth.uid() is null or not public.is_primary_owner() then
+  raise exception 'Master Owner authorization required.';
+ end if;
+ if p_user_id is null or p_user_id=auth.uid() then
+  raise exception 'Choose another administrator.';
+ end if;
+ if p_permission_key is null or p_permission_key !~ '^[a-z][a-z0-9_]{2,63}$' then
+  raise exception 'Invalid permission key.';
+ end if;
+ if not exists(select 1 from public.profiles p where p.id=p_user_id and p.role in ('MAIN_ADMIN','SUB_ADMIN')) then
+  raise exception 'Target account must be a Main Admin or Sub Admin.';
+ end if;
+ insert into public.admin_permissions(user_id,permission_key,granted_by)
+ values(p_user_id,p_permission_key,auth.uid())
+ on conflict(user_id,permission_key) do update
+ set granted_by=excluded.granted_by,granted_at=now();
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,permission_key)
+ values(auth.uid(),p_user_id,'PERMISSION_GRANTED',p_permission_key);
+end;
+$grant$;
+
+create or replace function public.owner_revoke_admin_permission(p_user_id uuid,p_permission_key text)
+returns void language plpgsql security definer
+set search_path=pg_catalog,public
+as $revoke$
+begin
+ if auth.uid() is null or not public.is_primary_owner() then
+  raise exception 'Master Owner authorization required.';
+ end if;
+ if p_user_id is null or p_user_id=auth.uid() then
+  raise exception 'Choose another administrator.';
+ end if;
+ if not exists(select 1 from public.profiles p where p.id=p_user_id and p.role in ('MAIN_ADMIN','SUB_ADMIN')) then
+  raise exception 'Target account must be a Main Admin or Sub Admin.';
+ end if;
+ delete from public.admin_permissions where user_id=p_user_id and permission_key=p_permission_key;
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,permission_key)
+ values(auth.uid(),p_user_id,'PERMISSION_REVOKED',p_permission_key);
+end;
+$revoke$;
+
+create or replace function public.owner_grant_admin_store(p_user_id uuid,p_store_id uuid)
+returns void language plpgsql security definer
+set search_path=pg_catalog,public
+as $grant$
+begin
+ if auth.uid() is null or not public.is_primary_owner() then
+  raise exception 'Master Owner authorization required.';
+ end if;
+ if p_user_id is null or p_user_id=auth.uid() then
+  raise exception 'Choose another administrator.';
+ end if;
+ if not exists(select 1 from public.profiles p where p.id=p_user_id and p.role in ('MAIN_ADMIN','SUB_ADMIN')) then
+  raise exception 'Target account must be a Main Admin or Sub Admin.';
+ end if;
+ if not exists(select 1 from public.stores s where s.id=p_store_id) then
+  raise exception 'Branch not found.';
+ end if;
+ insert into public.admin_store_access(user_id,store_id,granted_by)
+ values(p_user_id,p_store_id,auth.uid())
+ on conflict(user_id,store_id) do update
+ set granted_by=excluded.granted_by,granted_at=now();
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,store_id)
+ values(auth.uid(),p_user_id,'BRANCH_ACCESS_GRANTED',p_store_id);
+end;
+$grant$;
+
+create or replace function public.owner_revoke_admin_store(p_user_id uuid,p_store_id uuid)
+returns void language plpgsql security definer
+set search_path=pg_catalog,public
+as $revoke$
+begin
+ if auth.uid() is null or not public.is_primary_owner() then
+  raise exception 'Master Owner authorization required.';
+ end if;
+ if p_user_id is null or p_user_id=auth.uid() then
+  raise exception 'Choose another administrator.';
+ end if;
+ if not exists(select 1 from public.profiles p where p.id=p_user_id and p.role in ('MAIN_ADMIN','SUB_ADMIN')) then
+  raise exception 'Target account must be a Main Admin or Sub Admin.';
+ end if;
+ delete from public.admin_store_access where user_id=p_user_id and store_id=p_store_id;
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,store_id)
+ values(auth.uid(),p_user_id,'BRANCH_ACCESS_REVOKED',p_store_id);
+end;
+$revoke$;
+
+revoke all on function public.owner_grant_admin_permission(uuid,text) from public,anon;
+revoke all on function public.owner_revoke_admin_permission(uuid,text) from public,anon;
+revoke all on function public.owner_grant_admin_store(uuid,uuid) from public,anon;
+revoke all on function public.owner_revoke_admin_store(uuid,uuid) from public,anon;
+grant execute on function public.owner_grant_admin_permission(uuid,text) to authenticated;
+grant execute on function public.owner_revoke_admin_permission(uuid,text) to authenticated;
+grant execute on function public.owner_grant_admin_store(uuid,uuid) to authenticated;
+grant execute on function public.owner_revoke_admin_store(uuid,uuid) to authenticated;
+
 -- Profile visibility for delegated branch managers.
 -- A manager can see only profiles attached to a branch where staff_manage is granted.
 drop policy if exists "Profile view" on public.profiles;
