@@ -162,13 +162,9 @@ create policy tasks_read on public.operational_tasks for select to authenticated
    and e.profile_id=auth.uid() and public.jbm_can_access_store(operational_tasks.store_id)));
 create policy tasks_insert on public.operational_tasks for insert to authenticated
  with check(public.jbm_has_permission(store_id,'tasks_manage'));
-create policy tasks_update on public.operational_tasks for update to authenticated
- using(public.jbm_has_permission(store_id,'tasks_manage') or exists(
-  select 1 from public.employees e where e.id=operational_tasks.assigned_employee_id
-   and e.profile_id=auth.uid() and public.jbm_can_access_store(operational_tasks.store_id)))
- with check(public.jbm_has_permission(store_id,'tasks_manage') or exists(
-  select 1 from public.employees e where e.id=operational_tasks.assigned_employee_id
-   and e.profile_id=auth.uid() and public.jbm_can_access_store(operational_tasks.store_id)));
+create policy tasks_manager_update on public.operational_tasks for update to authenticated
+ using(public.jbm_has_permission(store_id,'tasks_manage'))
+ with check(public.jbm_has_permission(store_id,'tasks_manage'));
 
 create table if not exists public.operational_task_events (
  id uuid primary key default gen_random_uuid(),
@@ -229,5 +225,59 @@ create policy drive_documents_insert on public.drive_documents for insert to aut
  with check(uploaded_by=auth.uid() and public.jbm_has_permission(store_id,'documents_manage'));
 create policy drive_documents_delete on public.drive_documents for delete to authenticated
  using(public.jbm_has_permission(store_id,'documents_manage'));
+
+
+-- Assigned employees can update task progress only through this RPC; they cannot
+-- edit assignment, branch, cost, task type or customer/invoice relationships.
+create or replace function public.jbm_update_assigned_task(
+ p_task_id uuid,
+ p_new_status text,
+ p_note text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $
+declare
+ v_task public.operational_tasks%rowtype;
+ v_employee public.employees%rowtype;
+begin
+ if auth.uid() is null or not public.is_verified_user() then
+   raise exception 'Verified user required.';
+ end if;
+ if p_new_status not in ('IN_PROGRESS','COMPLETED') then
+   raise exception 'Invalid task status transition.';
+ end if;
+ select * into v_task
+ from public.operational_tasks
+ where id=p_task_id
+ for update;
+ if not found then raise exception 'Task not found.'; end if;
+ if not public.jbm_can_access_store(v_task.store_id) then
+   raise exception 'Branch access denied.';
+ end if;
+ select * into v_employee
+ from public.employees
+ where id=v_task.assigned_employee_id and profile_id=auth.uid();
+ if not found then raise exception 'Only the assigned employee can update this task.'; end if;
+ if (v_task.task_type in ('TRANSPORT','DELIVERY') and v_employee.job_role <> 'DRIVER')
+    or (v_task.task_type='CLEANING' and v_employee.job_role <> 'CLEANER') then
+   raise exception 'Your job role cannot update this task type.';
+ end if;
+ if v_task.status not in ('ASSIGNED','IN_PROGRESS') then
+   raise exception 'Task is not available for progress updates.';
+ end if;
+ update public.operational_tasks
+ set status=p_new_status,
+     completed_at=case when p_new_status='COMPLETED' then now() else null end,
+     updated_at=now()
+ where id=p_task_id;
+ insert into public.operational_task_events(task_id,event_type,note,created_by)
+ values(p_task_id,p_new_status, nullif(trim(p_note),''),auth.uid());
+end;
+$;
+revoke all on function public.jbm_update_assigned_task(uuid,text,text) from public, anon;
+grant execute on function public.jbm_update_assigned_task(uuid,text,text) to authenticated;
 
 commit;
