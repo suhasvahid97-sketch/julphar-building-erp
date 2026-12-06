@@ -45,6 +45,7 @@ set search_path = pg_catalog, public as $$
           when 'billing_view' then p.perm_billing
           when 'billing_manage' then p.perm_billing
           when 'stock_in' then p.perm_stock_in
+          when 'stock_out' then p.perm_billing
           when 'inventory_view' then p.perm_view_dashboard
           when 'inventory_manage' then p.perm_stock_in
           when 'landed_cost_view' then p.perm_view_landed_cost
@@ -608,8 +609,7 @@ begin
  if auth.uid() is null or not public.is_verified_user() then
   raise exception 'Verified user required.';
  end if;
- if not public.jbm_can_access_store(p_store_id)
-    or not public.has_module_access('billing_manage') then
+ if not public.jbm_has_permission(p_store_id,'billing_manage') then
   raise exception 'Billing permission or branch access denied.';
  end if;
  if p_items is null or jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then
