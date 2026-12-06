@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import BillingPaymentsWorkspace from "./components/BillingPaymentsWorkspace";
 import {
   LayoutDashboard,
   Boxes,
@@ -1112,6 +1113,7 @@ export default function Home() {
 
             {/* 2. UAE 5% VAT BILLING & TAX INVOICE */}
             {activeTab === "Billing" && canBilling && (
+              <>
               <div className="grid gap-6 xl:grid-cols-12">
                 {/* LEFT: ADD ITEMS TO INVOICE */}
                 <div className="space-y-6 xl:col-span-5">
@@ -1396,6 +1398,7 @@ export default function Home() {
                   )}
                 </div>
               </div>
+              <BillingPaymentsWorkspace storeId={selectedStoreId} />
             )}
 
             {/* 3. INVENTORY (RESPECTS PURCHASE & SELLING PRICE VISIBILITY) */}
