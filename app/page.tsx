@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import BillingPaymentsWorkspace from "./components/BillingPaymentsWorkspace";
+import OperationsWorkspace from "./components/OperationsWorkspace";
+import DriveDocumentsWorkspace from "./components/DriveDocumentsWorkspace";
 import {
   LayoutDashboard,
   Boxes,
@@ -791,7 +793,8 @@ export default function Home() {
     { name: "Billing", icon: Receipt, allowed: canBilling },
     { name: "Inventory", icon: Boxes, allowed: true },
     { name: "Stock In", icon: Truck, allowed: canStockIn },
-    { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent },
+    { name: "Employees & HRMS", icon: Users, allowed: canHrmsRent || isMainAdmin },
+    { name: "Documents", icon: Package, allowed: isMainAdmin || canManageUsers },
     { name: "Branches", icon: Store, allowed: canManageBranches },
     { name: "Admin & Permissions", icon: ShieldCheck, allowed: canManageUsers },
   ].filter((m) => m.allowed);
@@ -1835,6 +1838,13 @@ export default function Home() {
                   </div>
                 </div>
               </div>
+                <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <OperationsWorkspace storeId={selectedStoreId} profileId={session.user.id} />
+                </div>
+            )}
+
+            {activeTab === "Documents" && (isMainAdmin || canManageUsers) && (
+              <DriveDocumentsWorkspace storeId={selectedStoreId} profileId={session.user.id} />
             )}
 
             {/* 6. BRANCHES */}
