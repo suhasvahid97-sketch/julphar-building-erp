@@ -243,6 +243,91 @@ alter table public.sales_invoice_items
  add column if not exists list_unit_price numeric(14,2),
  add column if not exists discount_amount_aed numeric(14,2) not null default 0 check(discount_amount_aed>=0);
 
+
+-- Price governance: retain minimum selling price and immutable change history.
+alter table public.inventory
+ add column if not exists minimum_sale_price numeric(12,2) not null default 0
+ check(minimum_sale_price>=0);
+
+create or replace function public.jbm_update_inventory_price(
+ p_inventory_id uuid,
+ p_new_sale_price numeric,
+ p_reason text
+)
+returns void language plpgsql security definer
+set search_path = pg_catalog, public
+as $price_update$
+declare
+ v_item public.inventory%rowtype;
+begin
+ if auth.uid() is null or not public.is_verified_user() then
+  raise exception 'Verified user required.';
+ end if;
+ if p_new_sale_price is null or p_new_sale_price<0 then
+  raise exception 'Selling price must be zero or greater.';
+ end if;
+ if nullif(trim(p_reason),'') is null then
+  raise exception 'A reason is required for every price change.';
+ end if;
+ select * into v_item from public.inventory where id=p_inventory_id for update;
+ if not found then raise exception 'Inventory item not found.'; end if;
+ if not public.jbm_has_permission(v_item.store_id,'pricing_manage') then
+  raise exception 'Price management permission required for this branch.';
+ end if;
+ if p_new_sale_price<v_item.minimum_sale_price then
+  raise exception 'New selling price is below the approved minimum price.';
+ end if;
+ if p_new_sale_price=v_item.sale_price then
+  raise exception 'New selling price is unchanged.';
+ end if;
+ update public.inventory set sale_price=p_new_sale_price,updated_at=now()
+ where id=p_inventory_id;
+ insert into public.inventory_price_history(store_id,inventory_id,old_sale_price,new_sale_price,reason,changed_by,approved_by)
+ values(v_item.store_id,v_item.id,v_item.sale_price,p_new_sale_price,trim(p_reason),auth.uid(),auth.uid());
+ insert into public.audit_logs(actor_id,store_id,action,entity_type,entity_id,details)
+ values(auth.uid(),v_item.store_id,'INVENTORY_SELLING_PRICE_CHANGED','inventory',v_item.id::text,
+  jsonb_build_object('old_price',v_item.sale_price,'new_price',p_new_sale_price,'reason',trim(p_reason)));
+end;
+$price_update$;
+revoke all on function public.jbm_update_inventory_price(uuid,numeric,text) from public,anon;
+grant execute on function public.jbm_update_inventory_price(uuid,numeric,text) to authenticated;
+
+create or replace function public.jbm_update_minimum_sale_price(
+ p_inventory_id uuid,
+ p_minimum_sale_price numeric,
+ p_reason text
+)
+returns void language plpgsql security definer
+set search_path = pg_catalog, public
+as $minimum_price$
+declare
+ v_item public.inventory%rowtype;
+begin
+ if auth.uid() is null or not public.is_verified_user() then
+  raise exception 'Verified user required.';
+ end if;
+ if p_minimum_sale_price is null or p_minimum_sale_price<0 then
+  raise exception 'Minimum selling price must be zero or greater.';
+ end if;
+ if nullif(trim(p_reason),'') is null then raise exception 'A reason is required.'; end if;
+ select * into v_item from public.inventory where id=p_inventory_id for update;
+ if not found then raise exception 'Inventory item not found.'; end if;
+ if not public.jbm_has_permission(v_item.store_id,'pricing_policy_manage') then
+  raise exception 'Minimum price policy permission required.';
+ end if;
+ if p_minimum_sale_price>v_item.sale_price then
+  raise exception 'Minimum price cannot exceed the current selling price.';
+ end if;
+ update public.inventory set minimum_sale_price=p_minimum_sale_price,updated_at=now()
+ where id=p_inventory_id;
+ insert into public.audit_logs(actor_id,store_id,action,entity_type,entity_id,details)
+ values(auth.uid(),v_item.store_id,'INVENTORY_MINIMUM_PRICE_CHANGED','inventory',v_item.id::text,
+  jsonb_build_object('old_minimum',v_item.minimum_sale_price,'new_minimum',p_minimum_sale_price,'reason',trim(p_reason)));
+end;
+$minimum_price$;
+revoke all on function public.jbm_update_minimum_sale_price(uuid,numeric,text) from public,anon;
+grant execute on function public.jbm_update_minimum_sale_price(uuid,numeric,text) to authenticated;
+
 -- Metadata only: never store Google OAuth refresh/access tokens in this table.
 create table if not exists public.drive_documents (
  id uuid primary key default gen_random_uuid(),
