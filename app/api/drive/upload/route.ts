@@ -82,10 +82,54 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Google Drive authorization failed. Check the OAuth refresh token and consent configuration." }, { status: 502 });
   }
 
+  async function findOrCreateFolder(name: string, parentId: string): Promise<string> {
+    const q = `name='${name.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and '${parentId}' in parents and trashed=false`;
+    const listUrl = new URL("https://www.googleapis.com/drive/v3/files");
+    listUrl.searchParams.set("q", q);
+    listUrl.searchParams.set("fields", "files(id,name)");
+    listUrl.searchParams.set("pageSize", "10");
+    listUrl.searchParams.set("supportsAllDrives", "true");
+    listUrl.searchParams.set("includeItemsFromAllDrives", "true");
+    const listed = await fetch(listUrl, {
+      headers: { Authorization: `Bearer ${token.access_token}` },
+      cache: "no-store",
+    });
+    const listBody = await listed.json();
+    if (!listed.ok) throw new Error(listBody.error?.message || "Could not inspect Drive folders.");
+    const existing = (listBody.files || []).find((folder: { name: string }) => folder.name === name);
+    if (existing?.id) return existing.id as string;
+
+    const created = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+      cache: "no-store",
+    });
+    const createdBody = await created.json();
+    if (!created.ok || !createdBody.id) throw new Error(createdBody.error?.message || "Could not create Drive folder.");
+    return createdBody.id as string;
+  }
+
+  const now = new Date();
+  const year = new Intl.DateTimeFormat("en", { timeZone: "Asia/Dubai", year: "numeric" }).format(now);
+  const month = new Intl.DateTimeFormat("en", { timeZone: "Asia/Dubai", month: "2-digit" }).format(now);
+  let uploadFolderId = parentFolderId;
+  try {
+    uploadFolderId = await findOrCreateFolder(`Branch-${storeId}`, uploadFolderId);
+    uploadFolderId = await findOrCreateFolder(year, uploadFolderId);
+    uploadFolderId = await findOrCreateFolder(month, uploadFolderId);
+    uploadFolderId = await findOrCreateFolder(entityType, uploadFolderId);
+  } catch (folderError) {
+    return NextResponse.json({
+      error: "Could not prepare the private Google Drive folder hierarchy.",
+      detail: folderError instanceof Error ? folderError.message : "Unknown Drive folder error.",
+    }, { status: 502 });
+  }
+
   const safeName = file.name.replace(/[\\/\\0]/g, "_").slice(0, 180);
   const metadata = {
     name: safeName,
-    parents: [parentFolderId],
+    parents: [uploadFolderId],
     appProperties: { storeId, entityType, entityId, uploadedBy: user.id },
   };
   const uploadForm = new FormData();
@@ -93,7 +137,7 @@ export async function POST(request: Request) {
   uploadForm.append("file", new Blob([await file.arrayBuffer()], { type: file.type }), safeName);
 
   const driveResponse = await fetch(
-    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink",
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,webViewLink",
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token.access_token}` },
