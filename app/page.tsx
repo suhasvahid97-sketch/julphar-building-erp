@@ -2021,12 +2021,13 @@ export default function Home() {
 
                           <td className="px-3 py-4">
                             <button
+                              disabled={(!isMasterOwner && user.role === "MAIN_ADMIN") || user.id === currentUserProfile?.id}
                               onClick={() =>
                                 updateUserProfile(user.id, {
                                   is_verified: !user.is_verified,
                                 })
                               }
-                              className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold ${
+                              className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold disabled:opacity-40 ${
                                 user.is_verified
                                   ? "bg-green-100 text-green-700"
                                   : "bg-amber-100 text-amber-700"
@@ -2096,13 +2097,14 @@ export default function Home() {
                             <td key={permKey} className="px-2 py-4 text-center">
                               <input
                                 type="checkbox"
+                                disabled={(!isMasterOwner && user.role === "MAIN_ADMIN") || user.id === currentUserProfile?.id}
                                 checked={Boolean(user[permKey])}
                                 onChange={(e) =>
                                   updateUserProfile(user.id, {
                                     [permKey]: e.target.checked,
                                   })
                                 }
-                                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                                className="h-4 w-4 rounded border-slate-300 text-blue-600 disabled:opacity-40"
                               />
                             </td>
                           ))}
