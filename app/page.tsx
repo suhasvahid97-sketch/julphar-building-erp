@@ -463,15 +463,30 @@ export default function Home() {
       : await supabase.rpc("create_sales_invoice", invoiceArgs);
     if (error) { setInvoiceSaving(false); return notify(`Billing failed: ${error.message}`); }
     if (!invoiceId) { setInvoiceSaving(false); return notify("Invoice was not created. No invoice ID was returned."); }
+    const { data: savedInvoice, error: invoiceReadError } = await supabase
+      .from("sales_invoices")
+      .select("invoice_no,subtotal_aed,discount_amount_aed,discount_reason,vat_amount_aed,total_amount_aed")
+      .eq("id", invoiceId)
+      .eq("store_id", selectedStoreId)
+      .single();
+    if (invoiceReadError || !savedInvoice) {
+      setInvoiceSaving(false);
+      return notify("Invoice was saved, but its official details could not be loaded. Do not create it again; contact an administrator with reference " + String(invoiceId));
+    }
     const activeStore = stores.find((store) => store.id === selectedStoreId);
-    const invoiceNo = `INV-${String(invoiceId).slice(0, 8).toUpperCase()}`;
+    const invoiceNo = savedInvoice.invoice_no;
     setLastInvoice({
       invoiceNo, date: new Date().toLocaleString(),
       storeName: activeStore?.name || "Julfar Building Materials LLC",
       storeLocation: activeStore?.location || "Ras Al Khaimah, UAE",
       customerName: customerName.trim() || "Walk-in Customer",
       customerTrn: customerTrn.trim() || "N/A",
-      items: [...cart], subtotal, discount, discountReason: billDiscountReason.trim(), vat, grandTotal,
+      items: [...cart],
+      subtotal: Number(savedInvoice.subtotal_aed),
+      discount: Number(savedInvoice.discount_amount_aed || 0),
+      discountReason: savedInvoice.discount_reason || "",
+      vat: Number(savedInvoice.vat_amount_aed),
+      grandTotal: Number(savedInvoice.total_amount_aed),
     });
     setCart([]);
     setCustomerName("");
