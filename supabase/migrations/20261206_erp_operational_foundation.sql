@@ -878,4 +878,902 @@ revoke all on function public.protect_profile_security_fields() from public,anon
 revoke all on function public.protect_main_admin_profile() from public,anon,authenticated;
 revoke all on function public.rls_auto_enable() from public,anon,authenticated;
 
+
+-- Harden existing financial and stock RPCs with branch-scoped permissions.
+CREATE OR REPLACE FUNCTION public.create_sales_invoice(p_store_id uuid, p_customer_name text, p_customer_phone text, p_customer_email text, p_customer_trn text, p_items jsonb, p_notes text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+
+DECLARE
+    v_invoice_id uuid;
+    v_invoice_no text;
+    v_subtotal numeric(14,2);
+    v_vat numeric(14,2);
+    v_total numeric(14,2);
+
+    v_item record;
+    v_line_subtotal numeric(14,2);
+    v_line_vat numeric(14,2);
+
+    v_item_count integer;
+BEGIN
+
+    IF auth.uid() IS NULL
+       OR NOT public.is_verified_user() THEN
+        RAISE EXCEPTION 'Verified user required.';
+    END IF;
+
+    IF NOT public.jbm_has_permission(p_store_id,'billing_manage') THEN
+        RAISE EXCEPTION 'Billing permission or branch access denied.';
+    END IF;
+
+    IF p_customer_name IS NULL
+       OR length(trim(p_customer_name)) = 0 THEN
+        RAISE EXCEPTION 'Customer name is required.';
+    END IF;
+
+    IF p_items IS NULL
+       OR jsonb_typeof(p_items) <> 'array'
+       OR jsonb_array_length(p_items) = 0 THEN
+        RAISE EXCEPTION 'Invoice must contain at least one item.';
+    END IF;
+
+    -- Validate item structure and values.
+    IF EXISTS (
+        SELECT 1
+        FROM jsonb_to_recordset(p_items)
+        AS x(
+            inventory_id uuid,
+            quantity numeric,
+            unit_sale_price numeric
+        )
+        WHERE x.inventory_id IS NULL
+           OR x.quantity IS NULL
+           OR x.quantity <= 0
+           OR x.unit_sale_price IS NULL
+           OR x.unit_sale_price < 0
+    ) THEN
+        RAISE EXCEPTION 'Invalid invoice item.';
+    END IF;
+
+    SELECT COUNT(*)
+    INTO v_item_count
+    FROM jsonb_to_recordset(p_items)
+    AS x(
+        inventory_id uuid,
+        quantity numeric,
+        unit_sale_price numeric
+    );
+
+    IF v_item_count > 200 THEN
+        RAISE EXCEPTION 'Invoice item limit exceeded.';
+    END IF;
+
+    -- Lock inventory records in deterministic order.
+    PERFORM i.id
+    FROM public.inventory i
+    JOIN (
+        SELECT DISTINCT x.inventory_id
+        FROM jsonb_to_recordset(p_items)
+        AS x(
+            inventory_id uuid,
+            quantity numeric,
+            unit_sale_price numeric
+        )
+    ) requested
+      ON requested.inventory_id = i.id
+    WHERE i.store_id = p_store_id
+    ORDER BY i.id
+    FOR UPDATE OF i;
+
+    -- Every requested item must belong to this branch.
+    IF EXISTS (
+        SELECT 1
+        FROM jsonb_to_recordset(p_items)
+        AS x(
+            inventory_id uuid,
+            quantity numeric,
+            unit_sale_price numeric
+        )
+        LEFT JOIN public.inventory i
+          ON i.id = x.inventory_id
+         AND i.store_id = p_store_id
+        WHERE i.id IS NULL
+    ) THEN
+        RAISE EXCEPTION
+            'An invoice item does not exist in this branch.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM jsonb_to_recordset(p_items)
+        AS x(inventory_id uuid, quantity numeric, unit_sale_price numeric)
+        JOIN public.inventory i
+          ON i.id=x.inventory_id AND i.store_id=p_store_id
+        WHERE x.unit_sale_price < COALESCE(i.minimum_sale_price,0)
+    ) THEN
+        RAISE EXCEPTION 'Invoice price is below the approved minimum selling price.';
+    END IF;
+
+    -- Calculate subtotal and VAT per invoice line.
+    SELECT
+        ROUND(
+            SUM(ROUND(x.quantity * x.unit_sale_price, 2)),
+            2
+        ),
+        ROUND(
+            SUM(
+                ROUND(
+                    ROUND(x.quantity * x.unit_sale_price, 2)
+                    * 0.05,
+                    2
+                )
+            ),
+            2
+        )
+    INTO v_subtotal, v_vat
+    FROM jsonb_to_recordset(p_items)
+    AS x(
+        inventory_id uuid,
+        quantity numeric,
+        unit_sale_price numeric
+    );
+
+    v_total := v_subtotal + v_vat;
+
+    -- Generate unique invoice number.
+    v_invoice_no :=
+        'JBM-' ||
+        to_char(clock_timestamp(), 'YYYYMM') ||
+        '-' ||
+        lpad(
+            nextval('public.sales_invoice_number_seq')::text,
+            6,
+            '0'
+        );
+
+    INSERT INTO public.sales_invoices (
+        invoice_no,
+        store_id,
+        customer_name,
+        customer_phone,
+        customer_email,
+        customer_trn,
+        subtotal_aed,
+        vat_rate,
+        vat_amount_aed,
+        total_amount_aed,
+        notes,
+        created_by
+    )
+    VALUES (
+        v_invoice_no,
+        p_store_id,
+        trim(p_customer_name),
+        NULLIF(trim(p_customer_phone), ''),
+        NULLIF(trim(p_customer_email), ''),
+        NULLIF(trim(p_customer_trn), ''),
+        v_subtotal,
+        5,
+        v_vat,
+        v_total,
+        p_notes,
+        auth.uid()
+    )
+    RETURNING id INTO v_invoice_id;
+
+    -- Create invoice lines and stock OUT transactions.
+    FOR v_item IN
+        SELECT
+            x.inventory_id,
+            x.quantity,
+            x.unit_sale_price,
+            i.sku,
+            i.item_name,
+            i.unit,
+            i.base_purchase_price,
+            i.transport_cost_per_unit,
+            i.labor_cost_per_unit
+        FROM jsonb_to_recordset(p_items)
+        AS x(
+            inventory_id uuid,
+            quantity numeric,
+            unit_sale_price numeric
+        )
+        JOIN public.inventory i
+          ON i.id = x.inventory_id
+         AND i.store_id = p_store_id
+        ORDER BY i.id
+    LOOP
+
+        v_line_subtotal :=
+            ROUND(v_item.quantity * v_item.unit_sale_price, 2);
+
+        v_line_vat :=
+            ROUND(v_line_subtotal * 0.05, 2);
+
+        INSERT INTO public.sales_invoice_items (
+            invoice_id,
+            inventory_id,
+            sku,
+            item_name,
+            unit,
+            quantity,
+            unit_sale_price,
+            line_subtotal_aed,
+            vat_amount_aed,
+            line_total_aed
+        )
+        VALUES (
+            v_invoice_id,
+            v_item.inventory_id,
+            v_item.sku,
+            v_item.item_name,
+            v_item.unit,
+            v_item.quantity,
+            v_item.unit_sale_price,
+            v_line_subtotal,
+            v_line_vat,
+            v_line_subtotal + v_line_vat
+        );
+
+        -- The existing stock trigger deducts inventory exactly once.
+        INSERT INTO public.stock_transactions (
+            store_id,
+            item_id,
+            txn_type,
+            quantity,
+            base_unit_cost,
+            total_transport_charge,
+            total_labor_charge,
+            unit_sale_price,
+            customer_or_supplier,
+            created_by,
+            invoice_no,
+            customer_trn,
+            subtotal_aed,
+            vat_rate,
+            vat_amount_aed
+        )
+        VALUES (
+            p_store_id,
+            v_item.inventory_id,
+            'OUT',
+            v_item.quantity,
+            COALESCE(v_item.base_purchase_price, 0),
+            COALESCE(v_item.transport_cost_per_unit, 0)
+                * v_item.quantity,
+            COALESCE(v_item.labor_cost_per_unit, 0)
+                * v_item.quantity,
+            v_item.unit_sale_price,
+            trim(p_customer_name),
+            auth.uid(),
+            v_invoice_no,
+            NULLIF(trim(p_customer_trn), ''),
+            v_line_subtotal,
+            5,
+            v_line_vat
+        );
+
+    END LOOP;
+
+    -- Audit invoice creation.
+    INSERT INTO public.audit_logs (
+        actor_id,
+        store_id,
+        action,
+        entity_type,
+        entity_id,
+        details
+    )
+    VALUES (
+        auth.uid(),
+        p_store_id,
+        'SALES_INVOICE_CREATED',
+        'sales_invoices',
+        v_invoice_id::text,
+        jsonb_build_object(
+            'invoice_no', v_invoice_no,
+            'customer_name', trim(p_customer_name),
+            'item_count', v_item_count,
+            'subtotal', v_subtotal,
+            'vat', v_vat,
+            'total', v_total
+        )
+    );
+
+    RETURN v_invoice_id;
+END;
+$function$
+
+
+CREATE OR REPLACE FUNCTION public.record_stock_in(p_store_id uuid, p_inventory_id uuid, p_new_item jsonb, p_quantity numeric, p_base_unit_cost numeric, p_transport_per_unit numeric, p_labor_per_unit numeric, p_sale_price numeric, p_supplier text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_profile public.profiles%ROWTYPE;
+  v_item_id uuid;
+  v_item public.inventory%ROWTYPE;
+  v_sku text;
+  v_name text;
+  v_unit text;
+  v_min_alert numeric;
+  v_base numeric := COALESCE(p_base_unit_cost, 0);
+  v_transport numeric := COALESCE(p_transport_per_unit, 0);
+  v_labor numeric := COALESCE(p_labor_per_unit, 0);
+  v_sale numeric := COALESCE(p_sale_price, 0);
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  SELECT * INTO v_profile
+  FROM public.profiles
+  WHERE id = v_uid;
+
+  IF NOT FOUND
+     OR NOT COALESCE(v_profile.is_verified, false)
+     OR NOT COALESCE(v_profile.is_active, false) THEN
+    RAISE EXCEPTION 'Account is not approved and active';
+  END IF;
+
+  IF p_store_id IS NULL OR NOT public.jbm_has_permission(p_store_id,'stock_in') THEN
+    RAISE EXCEPTION 'Stock-in permission or branch access denied';
+  END IF;
+
+  IF p_quantity IS NULL OR p_quantity <= 0 THEN
+    RAISE EXCEPTION 'Quantity must be greater than zero';
+  END IF;
+  IF v_base < 0 OR v_transport < 0 OR v_labor < 0 OR v_sale < 0 THEN
+    RAISE EXCEPTION 'Costs and sale price cannot be negative';
+  END IF;
+  IF p_inventory_id IS NOT NULL AND p_new_item IS NOT NULL THEN
+    RAISE EXCEPTION 'Provide either an existing inventory item or new item details, not both';
+  END IF;
+
+  IF p_inventory_id IS NULL THEN
+    IF jsonb_typeof(p_new_item) IS DISTINCT FROM 'object' THEN
+      RAISE EXCEPTION 'New item details are required';
+    END IF;
+
+    v_sku := upper(trim(COALESCE(p_new_item->>'sku', '')));
+    v_name := trim(COALESCE(p_new_item->>'item_name', ''));
+    v_unit := trim(COALESCE(p_new_item->>'unit', ''));
+    IF v_sku = '' OR v_name = '' OR v_unit = '' THEN
+      RAISE EXCEPTION 'New item requires SKU, item name and unit';
+    END IF;
+
+    BEGIN
+      v_min_alert := COALESCE(NULLIF(p_new_item->>'min_stock_alert', '')::numeric, 10);
+    EXCEPTION WHEN invalid_text_representation THEN
+      RAISE EXCEPTION 'Minimum stock alert must be numeric';
+    END;
+    IF v_min_alert < 0 THEN
+      RAISE EXCEPTION 'Minimum stock alert cannot be negative';
+    END IF;
+
+    IF v_sale > 0 AND NOT public.jbm_has_permission(p_store_id,'pricing_manage') THEN
+      RAISE EXCEPTION 'Pricing permission required to set an initial selling price.';
+    END IF;
+
+    INSERT INTO public.inventory (
+      store_id, sku, item_name, unit, current_stock, min_stock_alert,
+      base_purchase_price, transport_cost_per_unit, labor_cost_per_unit,
+      true_landed_cost, base_cost, transport_cost, labor_cost,
+      sale_price, unsold_stock_value, updated_at
+    ) VALUES (
+      p_store_id, v_sku, v_name, v_unit, 0, v_min_alert,
+      0, 0, 0, 0, 0, 0, 0, v_sale, 0, now()
+    ) RETURNING id INTO v_item_id;
+  ELSE
+    SELECT * INTO v_item
+    FROM public.inventory
+    WHERE id = p_inventory_id AND store_id = p_store_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Inventory item not found in the selected branch';
+    END IF;
+    v_item_id := v_item.id;
+
+    IF v_sale > 0 AND v_sale IS DISTINCT FROM v_item.sale_price THEN
+      IF NOT public.jbm_has_permission(p_store_id,'pricing_manage') THEN
+        RAISE EXCEPTION 'Pricing permission required to change the selling price during stock-in.';
+      END IF;
+      IF v_sale < COALESCE(v_item.minimum_sale_price,0) THEN
+        RAISE EXCEPTION 'Selling price cannot be below the approved minimum price.';
+      END IF;
+      UPDATE public.inventory
+      SET sale_price = v_sale, updated_at = now()
+      WHERE id = v_item_id;
+      INSERT INTO public.inventory_price_history(store_id,inventory_id,old_sale_price,new_sale_price,reason,changed_by,approved_by)
+      VALUES(p_store_id,v_item_id,v_item.sale_price,v_sale,'Price changed during stock-in',v_uid,v_uid);
+    END IF;
+  END IF;
+
+  -- The existing BEFORE INSERT stock_transactions trigger updates current_stock.
+  -- Transport and labour are entered per unit but stored as transaction totals.
+  INSERT INTO public.stock_transactions (
+    store_id, item_id, txn_type, quantity, base_unit_cost,
+    total_transport_charge, total_labor_charge, unit_sale_price,
+    customer_or_supplier, created_by, subtotal_aed, vat_rate, vat_amount_aed
+  ) VALUES (
+    p_store_id, v_item_id, 'IN', p_quantity, v_base,
+    v_transport * p_quantity, v_labor * p_quantity, v_sale,
+    NULLIF(trim(COALESCE(p_supplier, '')), ''), v_uid,
+    (v_base + v_transport + v_labor) * p_quantity, 0, 0
+  );
+
+  INSERT INTO public.audit_logs (
+    actor_id, store_id, action, entity_type, entity_id, details
+  ) VALUES (
+    v_uid, p_store_id, 'STOCK_IN', 'INVENTORY', v_item_id,
+    jsonb_build_object(
+      'quantity', p_quantity,
+      'base_unit_cost', v_base,
+      'transport_per_unit', v_transport,
+      'labor_per_unit', v_labor,
+      'sale_price', v_sale,
+      'supplier', p_supplier,
+      'source', 'record_stock_in'
+    )
+  );
+
+  RETURN v_item_id;
+END;
+$function$
+
+
+CREATE OR REPLACE FUNCTION public.record_sales_invoice_payment(p_invoice_id uuid, p_amount numeric, p_payment_method text, p_reference text DEFAULT NULL::text, p_notes text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+
+DECLARE
+    v_invoice public.sales_invoices%ROWTYPE;
+    v_payment_id uuid;
+    v_new_paid numeric;
+BEGIN
+
+    IF auth.uid() IS NULL
+       OR NOT public.is_verified_user() THEN
+        RAISE EXCEPTION 'Verified user required.';
+    END IF;
+
+    IF p_amount IS NULL OR p_amount <= 0 THEN
+        RAISE EXCEPTION 'Payment must be greater than zero.';
+    END IF;
+
+    SELECT *
+    INTO v_invoice
+    FROM public.sales_invoices
+    WHERE id = p_invoice_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invoice not found.';
+    END IF;
+
+    IF NOT public.jbm_has_permission(v_invoice.store_id,'billing_manage') THEN
+        RAISE EXCEPTION 'Billing access denied.';
+    END IF;
+
+    IF v_invoice.invoice_status <> 'ISSUED' THEN
+        RAISE EXCEPTION 'Only issued invoices accept payments.';
+    END IF;
+
+    IF p_amount > v_invoice.total_amount_aed
+                    - v_invoice.amount_paid_aed THEN
+        RAISE EXCEPTION 'Payment exceeds outstanding balance.';
+    END IF;
+
+    IF p_payment_method NOT IN (
+        'CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'
+    ) THEN
+        RAISE EXCEPTION 'Invalid payment method.';
+    END IF;
+
+    INSERT INTO public.sales_invoice_payments (
+        invoice_id,
+        amount_aed,
+        payment_method,
+        payment_reference,
+        notes,
+        received_by
+    )
+    VALUES (
+        p_invoice_id,
+        p_amount,
+        p_payment_method,
+        p_reference,
+        p_notes,
+        auth.uid()
+    )
+    RETURNING id INTO v_payment_id;
+
+    v_new_paid := v_invoice.amount_paid_aed + p_amount;
+
+    UPDATE public.sales_invoices
+    SET
+        amount_paid_aed = v_new_paid,
+        balance_due_aed = GREATEST(total_amount_aed - v_new_paid, 0),
+        payment_status =
+            CASE
+                WHEN v_new_paid >= total_amount_aed THEN 'PAID'
+                ELSE 'PARTIAL'
+            END
+    WHERE id = p_invoice_id;
+
+    INSERT INTO public.audit_logs (
+        actor_id,
+        store_id,
+        action,
+        entity_type,
+        entity_id,
+        details
+    )
+    VALUES (
+        auth.uid(),
+        v_invoice.store_id,
+        'SALES_INVOICE_PAYMENT_RECORDED',
+        'sales_invoice_payments',
+        v_payment_id::text,
+        jsonb_build_object(
+            'invoice_id', p_invoice_id,
+            'amount', p_amount,
+            'method', p_payment_method,
+            'new_paid_total', v_new_paid
+        )
+    );
+
+    RETURN v_payment_id;
+END;
+$function$
+
+
+CREATE OR REPLACE FUNCTION public.record_purchase(p_purchase_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+DECLARE
+    v_purchase public.purchase_headers%ROWTYPE;
+    v_item RECORD;
+    v_total_line_value NUMERIC;
+    v_total_quantity NUMERIC;
+    v_allocation NUMERIC;
+    v_item_count INTEGER;
+BEGIN
+    IF auth.uid() IS NULL
+       OR NOT public.is_verified_user() THEN
+        RAISE EXCEPTION 'Authenticated, verified user required.';
+    END IF;
+
+    SELECT *
+    INTO v_purchase
+    FROM public.purchase_headers
+    WHERE id = p_purchase_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Purchase not found.';
+    END IF;
+
+    IF NOT public.jbm_has_permission(v_purchase.store_id,'purchasing_manage') THEN
+        RAISE EXCEPTION 'Purchase access denied.';
+    END IF;
+
+    IF v_purchase.status <> 'DRAFT' THEN
+        RAISE EXCEPTION 'Only DRAFT purchases can be recorded.';
+    END IF;
+
+    IF COALESCE(v_purchase.transport_cost, 0) < 0
+       OR COALESCE(v_purchase.labour_cost, 0) < 0
+       OR COALESCE(v_purchase.subtotal, 0) < 0
+       OR COALESCE(v_purchase.vat_amount, 0) < 0 THEN
+        RAISE EXCEPTION 'Purchase costs cannot be negative.';
+    END IF;
+
+    -- Lock all purchase items before validation.
+    PERFORM id
+    FROM public.purchase_items
+    WHERE purchase_id = p_purchase_id
+    ORDER BY id
+    FOR UPDATE;
+
+    SELECT
+        COUNT(*),
+        COALESCE(SUM(line_total), 0),
+        COALESCE(SUM(quantity), 0)
+    INTO
+        v_item_count,
+        v_total_line_value,
+        v_total_quantity
+    FROM public.purchase_items
+    WHERE purchase_id = p_purchase_id;
+
+    IF v_item_count = 0 OR v_total_quantity <= 0 THEN
+        RAISE EXCEPTION 'Purchase has no valid items.';
+    END IF;
+
+    -- Validate every purchase line.
+    IF EXISTS (
+        SELECT 1
+        FROM public.purchase_items pi
+        LEFT JOIN public.inventory i
+          ON i.id = pi.inventory_id
+         AND i.store_id = v_purchase.store_id
+        WHERE pi.purchase_id = p_purchase_id
+          AND (
+              pi.inventory_id IS NULL
+              OR i.id IS NULL
+              OR pi.quantity IS NULL
+              OR pi.quantity <= 0
+              OR pi.unit_cost IS NULL
+              OR pi.unit_cost < 0
+              OR pi.line_total IS NULL
+              OR pi.line_total < 0
+              OR ABS(
+                  pi.line_total - (pi.quantity * pi.unit_cost)
+              ) > 0.01
+          )
+    ) THEN
+        RAISE EXCEPTION
+            'Invalid purchase item, branch, quantity or line total.';
+    END IF;
+
+    -- Validate purchase subtotal against item totals.
+    IF ABS(
+        COALESCE(v_purchase.subtotal, 0) - v_total_line_value
+    ) > 0.01 THEN
+        RAISE EXCEPTION
+            'Purchase subtotal does not match purchase item totals.';
+    END IF;
+
+    -- Record stock movements.
+    FOR v_item IN
+        SELECT *
+        FROM public.purchase_items
+        WHERE purchase_id = p_purchase_id
+        ORDER BY id
+    LOOP
+        IF v_total_line_value > 0 THEN
+            v_allocation :=
+                v_item.line_total / v_total_line_value;
+        ELSE
+            v_allocation :=
+                v_item.quantity / v_total_quantity;
+        END IF;
+
+        INSERT INTO public.stock_transactions (
+            store_id,
+            item_id,
+            txn_type,
+            quantity,
+            base_unit_cost,
+            total_transport_charge,
+            total_labor_charge,
+            unit_sale_price,
+            customer_or_supplier,
+            created_by
+        )
+        VALUES (
+            v_purchase.store_id,
+            v_item.inventory_id,
+            'IN',
+            v_item.quantity,
+            v_item.unit_cost,
+            COALESCE(v_purchase.transport_cost, 0) * v_allocation,
+            COALESCE(v_purchase.labour_cost, 0) * v_allocation,
+            0,
+            COALESCE(
+                v_purchase.supplier_invoice_no,
+                'Purchase ' || p_purchase_id::TEXT
+            ),
+            auth.uid()
+        );
+    END LOOP;
+
+    UPDATE public.purchase_headers
+    SET
+        status = 'RECORDED',
+        recorded_at = NOW(),
+        recorded_by = auth.uid()
+    WHERE id = p_purchase_id
+      AND status = 'DRAFT';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Purchase could not be finalized.';
+    END IF;
+
+    INSERT INTO public.audit_logs (
+        actor_id,
+        store_id,
+        action,
+        entity_type,
+        entity_id,
+        details
+    )
+    VALUES (
+        auth.uid(),
+        v_purchase.store_id,
+        'PURCHASE_RECORDED',
+        'purchase_headers',
+        p_purchase_id::TEXT,
+        jsonb_build_object(
+            'item_count', v_item_count,
+            'total_quantity', v_total_quantity,
+            'subtotal', v_purchase.subtotal,
+            'transport_cost', v_purchase.transport_cost,
+            'labour_cost', v_purchase.labour_cost,
+            'total_line_value', v_total_line_value
+        )
+    );
+END;
+$function$
+
+
+CREATE OR REPLACE FUNCTION public.reverse_stock_transaction(p_transaction_id uuid, p_reason text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+DECLARE
+    v_original public.stock_transactions%ROWTYPE;
+    v_reversal_id UUID;
+    v_reversal_type TEXT;
+BEGIN
+    IF auth.uid() IS NULL
+       OR NOT public.is_verified_user() THEN
+        RAISE EXCEPTION
+            'Authenticated, verified user required.';
+    END IF;
+
+    IF p_reason IS NULL OR length(trim(p_reason)) < 5 THEN
+        RAISE EXCEPTION
+            'Provide a meaningful reversal reason.';
+    END IF;
+
+    -- Lock original transaction to prevent concurrent reversals.
+    SELECT *
+    INTO v_original
+    FROM public.stock_transactions
+    WHERE id = p_transaction_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Stock transaction not found.';
+    END IF;
+
+    IF NOT public.jbm_can_access_store(v_original.store_id) THEN
+        RAISE EXCEPTION 'Branch access denied.';
+    END IF;
+
+    -- Only supported transaction types can be reversed.
+    IF v_original.txn_type = 'IN' THEN
+        v_reversal_type := 'OUT';
+
+        IF NOT public.jbm_has_permission(v_original.store_id,'stock_out') THEN
+            RAISE EXCEPTION
+                'Stock-out permission required to reverse this receipt.';
+        END IF;
+
+    ELSIF v_original.txn_type = 'OUT' THEN
+        v_reversal_type := 'IN';
+
+        IF NOT public.jbm_has_permission(v_original.store_id,'stock_in') THEN
+            RAISE EXCEPTION
+                'Stock-in permission required to reverse this issue.';
+        END IF;
+
+    ELSE
+        RAISE EXCEPTION
+            'Unsupported original transaction type.';
+    END IF;
+
+    -- Prevent duplicate reversal.
+    IF EXISTS (
+        SELECT 1
+        FROM public.stock_transaction_reversals
+        WHERE original_transaction_id = p_transaction_id
+    ) THEN
+        RAISE EXCEPTION
+            'This stock transaction has already been reversed.';
+    END IF;
+
+    -- Insert the opposite transaction.
+    -- Existing stock trigger updates inventory exactly once.
+    INSERT INTO public.stock_transactions (
+        store_id,
+        item_id,
+        txn_type,
+        quantity,
+        base_unit_cost,
+        total_transport_charge,
+        total_labor_charge,
+        unit_sale_price,
+        customer_or_supplier,
+        created_by,
+        invoice_no,
+        customer_trn,
+        subtotal_aed,
+        vat_rate,
+        vat_amount_aed
+    )
+    VALUES (
+        v_original.store_id,
+        v_original.item_id,
+        v_reversal_type,
+        v_original.quantity,
+        COALESCE(v_original.base_unit_cost, 0),
+        COALESCE(v_original.total_transport_charge, 0),
+        COALESCE(v_original.total_labor_charge, 0),
+        COALESCE(v_original.unit_sale_price, 0),
+        'REVERSAL: ' || p_transaction_id::TEXT,
+        auth.uid(),
+        'REV-' || p_transaction_id::TEXT,
+        v_original.customer_trn,
+        0,
+        COALESCE(v_original.vat_rate, 0),
+        0
+    )
+    RETURNING id INTO v_reversal_id;
+
+    -- Record the relationship.
+    INSERT INTO public.stock_transaction_reversals (
+        original_transaction_id,
+        reversal_transaction_id,
+        store_id,
+        reason,
+        created_by
+    )
+    VALUES (
+        p_transaction_id,
+        v_reversal_id,
+        v_original.store_id,
+        trim(p_reason),
+        auth.uid()
+    );
+
+    -- Audit the correction.
+    INSERT INTO public.audit_logs (
+        actor_id,
+        store_id,
+        action,
+        entity_type,
+        entity_id,
+        details
+    )
+    VALUES (
+        auth.uid(),
+        v_original.store_id,
+        'STOCK_TRANSACTION_REVERSED',
+        'stock_transactions',
+        p_transaction_id::TEXT,
+        jsonb_build_object(
+            'original_transaction_id', p_transaction_id,
+            'reversal_transaction_id', v_reversal_id,
+            'original_type', v_original.txn_type,
+            'reversal_type', v_reversal_type,
+            'quantity', v_original.quantity,
+            'reason', trim(p_reason)
+        )
+    );
+
+    RETURN v_reversal_id;
+END;
+$function$
+
+
 commit;
