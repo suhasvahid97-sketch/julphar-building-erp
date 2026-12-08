@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { encryptGoogleToken, supabaseServiceHeaders, verifyOAuthState } from "@/lib/google-drive";
 
-export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   const origin = new URL(request.url).origin;
   const fail = (message: string) => {
