@@ -133,8 +133,9 @@ export default function Home() {
   const [isMasterOwner, setIsMasterOwner] = useState(false);
   const [delegatedPermissions, setDelegatedPermissions] = useState<Record<string, boolean>>({});
   const [permissionEngineStatus, setPermissionEngineStatus] = useState<"idle" | "checking" | "ready" | "missing" | "denied">("idle");
-  const [adminGrantPermission, setAdminGrantPermission] = useState("billing_manage");
-  const [adminGrantStore, setAdminGrantStore] = useState("");
+  // Keep grant selections keyed by user ID so editing one administrator never changes another row.
+  const [adminGrantPermissions, setAdminGrantPermissions] = useState<Record<string, string>>({});
+  const [adminGrantStores, setAdminGrantStores] = useState<Record<string, string>>({});
 
   useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
 
@@ -882,7 +883,8 @@ export default function Home() {
   const canViewTasks = isMainAdmin || delegatedPermissions.tasks_view === true || delegatedPermissions.tasks_manage === true;
   const canBilling = isMainAdmin || delegatedPermissions.billing_manage === true || Boolean(currentUserProfile?.perm_billing);
   const canViewBilling = canBilling || delegatedPermissions.billing_view === true;
-  const canApplyDiscount = isMainAdmin || (delegatedPermissions.billing_discount_apply === true && delegatedPermissions.billing_discount_approve === true);
+  // Applying and approving discounts are separate authorities; the invoice RPC enforces the threshold.
+  const canApplyDiscount = isMainAdmin || delegatedPermissions.billing_discount_apply === true;
   const canManageDocuments = isMainAdmin || delegatedPermissions.documents_manage === true;
   const canViewDocuments = isMainAdmin || delegatedPermissions.documents_view === true || canManageDocuments;
   const canStockIn = isMainAdmin || delegatedPermissions.stock_in === true || Boolean(currentUserProfile?.perm_stock_in);
@@ -2205,7 +2207,7 @@ export default function Home() {
                           <td className="px-2 py-3">
                             {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
                               <div className="flex min-w-52 flex-col gap-1">
-                                <select value={adminGrantPermission} onChange={(e) => setAdminGrantPermission(e.target.value)} className="rounded border px-2 py-1 text-xs">
+                                <select value={adminGrantPermissions[user.id] || "billing_manage"} onChange={(e) => setAdminGrantPermissions((current) => ({ ...current, [user.id]: e.target.value }))} className="rounded border px-2 py-1 text-xs">
                                   <option value="dashboard_view">Dashboard</option>
                                   <option value="billing_view">Billing view</option>
                                   <option value="billing_manage">Billing manage</option>
@@ -2242,8 +2244,8 @@ export default function Home() {
                                   <option value="audit_logs_view">Audit logs</option>
                                 </select>
                                 <div className="flex gap-1">
-                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermission,true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
-                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermission,false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
+                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermissions[user.id] || "billing_manage",true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
+                                  <button onClick={() => void grantAdminPermission(user.id,adminGrantPermissions[user.id] || "billing_manage",false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
                                 </div>
                               </div>
                             ) : "—"}
@@ -2251,13 +2253,13 @@ export default function Home() {
                           <td className="px-2 py-3">
                             {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
                               <div className="flex min-w-44 flex-col gap-1">
-                                <select value={adminGrantStore} onChange={(e) => setAdminGrantStore(e.target.value)} className="rounded border px-2 py-1 text-xs">
+                                <select value={adminGrantStores[user.id] || ""} onChange={(e) => setAdminGrantStores((current) => ({ ...current, [user.id]: e.target.value }))} className="rounded border px-2 py-1 text-xs">
                                   <option value="">Choose branch</option>
                                   {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
                                 </select>
                                 <div className="flex gap-1">
-                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStore,true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
-                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStore,false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
                                 </div>
                               </div>
                             ) : "—"}
