@@ -1,5 +1,38 @@
 -- Fix owner permission grants for all verified staff roles without promoting users.
 begin;
+-- Ensure scope tables exist before permission functions reference them.
+create table if not exists public.admin_store_scope (
+ user_id uuid primary key references public.profiles(id) on delete cascade,
+ all_branches boolean not null default false,
+ granted_by uuid not null references public.profiles(id),
+ granted_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+create table if not exists public.jbm_user_branch_scope (
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ scope_type text not null check(scope_type in ('ALL_BRANCHES','SELECTED_BRANCHES')),
+ store_id uuid references public.stores(id) on delete cascade,
+ granted_by uuid not null references public.profiles(id),
+ created_at timestamptz not null default now(),
+ check ((scope_type='ALL_BRANCHES' and store_id is null) or (scope_type='SELECTED_BRANCHES' and store_id is not null)),
+ unique(user_id,store_id)
+);
+create table if not exists public.jbm_user_permissions (
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ permission_key text not null,
+ store_id uuid references public.stores(id) on delete cascade,
+ granted boolean not null default true,
+ granted_by uuid not null references public.profiles(id),
+ created_at timestamptz not null default now(),
+ unique(user_id,permission_key,store_id)
+);
+alter table public.admin_store_scope enable row level security;
+alter table public.jbm_user_branch_scope enable row level security;
+alter table public.jbm_user_permissions enable row level security;
+revoke all on public.admin_store_scope,public.jbm_user_branch_scope,public.jbm_user_permissions from anon,authenticated;
+
 
 create or replace function public.owner_grant_admin_permission(p_user_id uuid, p_permission_key text)
 returns void language plpgsql security definer set search_path=pg_catalog,public as $$
@@ -130,4 +163,48 @@ grant execute on function public.owner_set_profile_access_flag(uuid,text,boolean
 grant execute on function public.owner_set_user_role(uuid,text) to authenticated;
 grant execute on function public.owner_set_assigned_store(uuid,uuid) to authenticated;
 grant execute on function public.jbm_can_access_store(uuid) to authenticated;
+
+create or replace function public.owner_set_admin_store_scope(p_user_id uuid,p_all_branches boolean)
+returns void language plpgsql security definer set search_path=pg_catalog,public as $
+begin
+ if not public.is_primary_owner() then raise exception 'Primary Owner authorization required.'; end if;
+ if p_user_id=auth.uid() then raise exception 'Owner branch scope cannot be modified here.'; end if;
+ if not exists(select 1 from public.profiles where id=p_user_id and is_active=true and is_verified=true) then raise exception 'Target account must be active and verified.'; end if;
+ insert into public.admin_store_scope(user_id,all_branches,granted_by,granted_at,updated_at)
+ values(p_user_id,coalesce(p_all_branches,false),auth.uid(),now(),now())
+ on conflict(user_id) do update set all_branches=excluded.all_branches,granted_by=excluded.granted_by,granted_at=now(),updated_at=now();
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,details)
+ values(auth.uid(),p_user_id,case when p_all_branches then 'ALL_BRANCH_ACCESS_GRANTED' else 'ALL_BRANCH_ACCESS_REVOKED' end,jsonb_build_object('all_branches',p_all_branches));
+end $;
+
+create or replace function public.jbm_has_permission(p_store_id uuid,p_permission_key text)
+returns boolean language plpgsql stable security definer set search_path=pg_catalog,public as $
+declare v_profile public.profiles%rowtype;
+begin
+ if auth.uid() is null or p_permission_key is null or not public.jbm_can_access_store(p_store_id) then return false; end if;
+ if public.is_primary_owner() then return true; end if;
+ select * into v_profile from public.profiles where id=auth.uid() and is_active=true and is_verified=true;
+ if not found then return false; end if;
+ if exists(select 1 from public.jbm_user_permissions p where p.user_id=auth.uid() and p.permission_key=p_permission_key and p.granted=true and (p.store_id=p_store_id or p.store_id is null)) then return true; end if;
+ if exists(select 1 from public.admin_permissions p where p.user_id=auth.uid() and p.permission_key=p_permission_key) then return true; end if;
+ return case p_permission_key
+  when 'dashboard_view' then coalesce(v_profile.perm_view_dashboard,false)
+  when 'billing_view' then coalesce(v_profile.perm_billing,false)
+  when 'billing_manage' then coalesce(v_profile.perm_billing,false)
+  when 'stock_in' then coalesce(v_profile.perm_stock_in,false)
+  when 'landed_cost_view' then coalesce(v_profile.perm_view_landed_cost,false)
+  when 'selling_price_view' then coalesce(v_profile.perm_view_selling_price,false)
+  when 'hrms_view' then coalesce(v_profile.perm_hrms_rent,false)
+  when 'expenses_manage' then coalesce(v_profile.perm_hrms_rent,false)
+  when 'branches_manage' then coalesce(v_profile.perm_manage_branches,false)
+  when 'staff_manage' then coalesce(v_profile.perm_manage_users,false)
+  when 'audit_logs_view' then coalesce(v_profile.perm_audit_logs,false)
+  else false end;
+end $;
+
+revoke all on function public.owner_set_admin_store_scope(uuid,boolean) from public,anon;
+revoke all on function public.jbm_has_permission(uuid,text) from public,anon;
+grant execute on function public.owner_set_admin_store_scope(uuid,boolean) to authenticated;
+grant execute on function public.jbm_has_permission(uuid,text) to authenticated;
+
 commit;
