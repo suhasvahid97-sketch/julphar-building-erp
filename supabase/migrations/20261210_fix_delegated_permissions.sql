@@ -111,7 +111,7 @@ begin
 end $$;
 
 create or replace function public.owner_set_assigned_store(p_user_id uuid,p_store_id uuid)
-returns void language plpgsql security definer set search_path=pg_catalog,public as $
+returns void language plpgsql security definer set search_path=pg_catalog,public as $func$
 begin
  if not public.is_primary_owner() then raise exception 'Primary Owner authorization required.'; end if;
  if p_user_id=auth.uid() then raise exception 'Owner branch assignment cannot be changed here.'; end if;
@@ -120,7 +120,7 @@ begin
  update public.profiles set assigned_store_id=p_store_id where id=p_user_id;
  insert into public.admin_permission_audit(actor_id,target_user_id,action,store_id,details)
  values(auth.uid(),p_user_id,'ASSIGNED_BRANCH_UPDATED',p_store_id,jsonb_build_object('assigned_store_id',p_store_id));
-end $;
+end $func$;
 
 create or replace function public.owner_set_user_role(p_user_id uuid,p_role text)
 returns void language plpgsql security definer set search_path=pg_catalog,public as $$
@@ -165,7 +165,7 @@ grant execute on function public.owner_set_assigned_store(uuid,uuid) to authenti
 grant execute on function public.jbm_can_access_store(uuid) to authenticated;
 
 create or replace function public.owner_set_admin_store_scope(p_user_id uuid,p_all_branches boolean)
-returns void language plpgsql security definer set search_path=pg_catalog,public as $
+returns void language plpgsql security definer set search_path=pg_catalog,public as $func$
 begin
  if not public.is_primary_owner() then raise exception 'Primary Owner authorization required.'; end if;
  if p_user_id=auth.uid() then raise exception 'Owner branch scope cannot be modified here.'; end if;
@@ -175,10 +175,10 @@ begin
  on conflict(user_id) do update set all_branches=excluded.all_branches,granted_by=excluded.granted_by,granted_at=now(),updated_at=now();
  insert into public.admin_permission_audit(actor_id,target_user_id,action,details)
  values(auth.uid(),p_user_id,case when p_all_branches then 'ALL_BRANCH_ACCESS_GRANTED' else 'ALL_BRANCH_ACCESS_REVOKED' end,jsonb_build_object('all_branches',p_all_branches));
-end $;
+end $func$;
 
 create or replace function public.jbm_has_permission(p_store_id uuid,p_permission_key text)
-returns boolean language plpgsql stable security definer set search_path=pg_catalog,public as $
+returns boolean language plpgsql stable security definer set search_path=pg_catalog,public as $func$
 declare v_profile public.profiles%rowtype;
 begin
  if auth.uid() is null or p_permission_key is null or not public.jbm_can_access_store(p_store_id) then return false; end if;
@@ -200,7 +200,7 @@ begin
   when 'staff_manage' then coalesce(v_profile.perm_manage_users,false)
   when 'audit_logs_view' then coalesce(v_profile.perm_audit_logs,false)
   else false end;
-end $;
+end $func$;
 
 revoke all on function public.owner_set_admin_store_scope(uuid,boolean) from public,anon;
 revoke all on function public.jbm_has_permission(uuid,text) from public,anon;
