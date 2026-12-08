@@ -94,7 +94,6 @@ create index if not exists jbm_work_task_events_task on public.jbm_work_task_eve
 create table if not exists public.jbm_google_drive_connections (
   id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null unique references public.profiles(id) on delete cascade,
-  google_email text,
   refresh_token_ciphertext text not null,
   token_iv text not null,
   token_auth_tag text not null,
