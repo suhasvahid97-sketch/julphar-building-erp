@@ -42,7 +42,7 @@ type ProfileItem = {
   id: string;
   full_name: string;
   email: string;
-  role: "MAIN_ADMIN" | "SUB_ADMIN" | "STAFF";
+  role: string;
   is_verified: boolean;
   is_active: boolean;
   assigned_store_id: string | null;
@@ -427,7 +427,7 @@ export default function Home() {
   }
 
   async function setAdminAllBranchAccess(userId: string, enabled: boolean) {
-    if (!isMasterOwner) return notify("Only the Master Owner can change global branch access.");
+    if (!isMasterOwner) return notify("Only the Primary Owner can change global branch access.");
     setAdminAllBranchSaving((current) => ({ ...current, [userId]: true }));
     const { error } = await supabase.rpc("owner_set_admin_store_scope", {
       p_user_id: userId,
@@ -440,16 +440,16 @@ export default function Home() {
   }
 
   async function grantAdminPermission(userId: string, permissionKey: string, grant: boolean) {
-    if (!isMasterOwner) return notify("Only the Master Owner can change Main Admin permissions.");
+    if (!isMasterOwner) return notify("Only the Primary Owner can change user permissions.");
     const rpc = grant ? "owner_grant_admin_permission" : "owner_revoke_admin_permission";
     const { error } = await supabase.rpc(rpc, { p_user_id: userId, p_permission_key: permissionKey });
     if (error) return notify("Permission update failed: " + error.message);
-    notify(grant ? "Main Admin module permission granted." : "Main Admin module permission revoked.");
+    notify(grant ? "Permission granted." : "Permission revoked.");
     await fetchAllData();
   }
 
   async function grantAdminStore(userId: string, storeId: string, grant: boolean) {
-    if (!isMasterOwner) return notify("Only the Master Owner can change Main Admin branch access.");
+    if (!isMasterOwner) return notify("Only the Primary Owner can change branch access.");
     if (!storeId) return notify("Select a branch first.");
     const rpc = grant ? "owner_grant_admin_store" : "owner_revoke_admin_store";
     const { error } = await supabase.rpc(rpc, { p_user_id: userId, p_store_id: storeId });
@@ -462,15 +462,29 @@ export default function Home() {
     userId: string,
     updates: Partial<ProfileItem>
   ) {
-    const { error } = await supabase
-      .from("profiles")
-      .update(updates)
-      .eq("id", userId);
-
-    if (error) notify(`Error: ${error.message}`);
+    if (!isMasterOwner) return notify("Only the Primary Owner can change account access.");
+    if (userId === currentUserProfile?.id) return notify("Your own owner account cannot be changed here.");
+    let error: { message: string } | null = null;
+    if (typeof updates.role === "string") {
+      const result = await supabase.rpc("owner_set_user_role", { p_user_id: userId, p_role: updates.role });
+      error = result.error;
+    } else if (typeof updates.assigned_store_id !== "undefined") {
+      const result = await supabase.rpc("owner_set_assigned_store", { p_user_id: userId, p_store_id: updates.assigned_store_id });
+      error = result.error;
+    } else {
+      const entry = Object.entries(updates).find(([key, value]) =>
+        ["is_verified","is_active","perm_view_dashboard","perm_billing","perm_stock_in","perm_view_landed_cost","perm_view_selling_price","perm_hrms_rent","perm_audit_logs","perm_manage_branches","perm_manage_users"].includes(key) && typeof value === "boolean"
+      );
+      if (!entry) return notify("No supported access change was selected.");
+      const result = await supabase.rpc("owner_set_profile_access_flag", {
+        p_user_id: userId, p_field: entry[0], p_value: entry[1],
+      });
+      error = result.error;
+    }
+    if (error) notify("Access update failed: " + error.message);
     else {
-      notify("User permissions & access updated!");
-      fetchAllData();
+      notify("Account access updated.");
+      await fetchAllData();
     }
   }
 
@@ -2133,7 +2147,7 @@ export default function Home() {
 
                           <td className="px-3 py-4">
                             <button
-                              disabled={(!isMasterOwner && user.role === "MAIN_ADMIN") || user.id === currentUserProfile?.id}
+                              disabled={!isMasterOwner || user.id === currentUserProfile?.id}
                               onClick={() =>
                                 updateUserProfile(user.id, {
                                   is_verified: !user.is_verified,
@@ -2171,6 +2185,16 @@ export default function Home() {
                             >
                               <option value="MAIN_ADMIN">MAIN_ADMIN</option>
                               <option value="SUB_ADMIN">SUB_ADMIN</option>
+                              <option value="STORE_MANAGER">STORE_MANAGER</option>
+                              <option value="PERSONNEL_MANAGER">PERSONNEL_MANAGER</option>
+                              <option value="STORE_LEAD">STORE_LEAD</option>
+                              <option value="SALES_MANAGER">SALES_MANAGER</option>
+                              <option value="SALES_LEAD">SALES_LEAD</option>
+                              <option value="SALES_EXECUTIVE">SALES_EXECUTIVE</option>
+                              <option value="BILLING_EXECUTIVE">BILLING_EXECUTIVE</option>
+                              <option value="PURCHASING_MANAGER">PURCHASING_MANAGER</option>
+                              <option value="STOCK_CONTROLLER">STOCK_CONTROLLER</option>
+                              <option value="ACCOUNTANT">ACCOUNTANT</option>
                               <option value="STAFF">STAFF</option>
                             </select>
                           </td>
@@ -2222,7 +2246,7 @@ export default function Home() {
                             </td>
                           ))}
                           <td className="px-2 py-3">
-                            {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
+                            {isMasterOwner && user.id !== currentUserProfile?.id ? (
                               <div className="flex min-w-52 flex-col gap-1">
                                 <select value={adminGrantPermissions[user.id] || "billing_manage"} onChange={(e) => setAdminGrantPermissions((current) => ({ ...current, [user.id]: e.target.value }))} className="rounded border px-2 py-1 text-xs">
                                   <option value="dashboard_view">Dashboard</option>
