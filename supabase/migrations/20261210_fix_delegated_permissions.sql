@@ -77,6 +77,18 @@ begin
   values(auth.uid(),p_user_id,'PROFILE_ACCESS_FLAG_UPDATED',p_field,jsonb_build_object('value',p_value));
 end $$;
 
+create or replace function public.owner_set_assigned_store(p_user_id uuid,p_store_id uuid)
+returns void language plpgsql security definer set search_path=pg_catalog,public as $
+begin
+ if not public.is_primary_owner() then raise exception 'Primary Owner authorization required.'; end if;
+ if p_user_id=auth.uid() then raise exception 'Owner branch assignment cannot be changed here.'; end if;
+ if not exists(select 1 from public.profiles where id=p_user_id and is_active=true) then raise exception 'Target account not found or inactive.'; end if;
+ if p_store_id is not null and not exists(select 1 from public.stores where id=p_store_id) then raise exception 'Branch not found.'; end if;
+ update public.profiles set assigned_store_id=p_store_id where id=p_user_id;
+ insert into public.admin_permission_audit(actor_id,target_user_id,action,store_id,details)
+ values(auth.uid(),p_user_id,'ASSIGNED_BRANCH_UPDATED',p_store_id,jsonb_build_object('assigned_store_id',p_store_id));
+end $;
+
 create or replace function public.owner_set_user_role(p_user_id uuid,p_role text)
 returns void language plpgsql security definer set search_path=pg_catalog,public as $$
 begin
@@ -109,11 +121,13 @@ revoke all on function public.owner_grant_admin_store(uuid,uuid) from public,ano
 revoke all on function public.owner_revoke_admin_store(uuid,uuid) from public,anon;
 revoke all on function public.owner_set_profile_access_flag(uuid,text,boolean) from public,anon;
 revoke all on function public.owner_set_user_role(uuid,text) from public,anon;
+revoke all on function public.owner_set_assigned_store(uuid,uuid) from public,anon;
 grant execute on function public.owner_grant_admin_permission(uuid,text) to authenticated;
 grant execute on function public.owner_revoke_admin_permission(uuid,text) to authenticated;
 grant execute on function public.owner_grant_admin_store(uuid,uuid) to authenticated;
 grant execute on function public.owner_revoke_admin_store(uuid,uuid) to authenticated;
 grant execute on function public.owner_set_profile_access_flag(uuid,text,boolean) to authenticated;
 grant execute on function public.owner_set_user_role(uuid,text) to authenticated;
+grant execute on function public.owner_set_assigned_store(uuid,uuid) to authenticated;
 grant execute on function public.jbm_can_access_store(uuid) to authenticated;
 commit;
