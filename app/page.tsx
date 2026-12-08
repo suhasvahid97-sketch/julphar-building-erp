@@ -136,6 +136,10 @@ export default function Home() {
   // Keep grant selections keyed by user ID so editing one administrator never changes another row.
   const [adminGrantPermissions, setAdminGrantPermissions] = useState<Record<string, string>>({});
   const [adminGrantStores, setAdminGrantStores] = useState<Record<string, string>>({});
+  const [adminAllBranchScope, setAdminAllBranchScope] = useState<Record<string, boolean>>({});
+  const [adminAllBranchSaving, setAdminAllBranchSaving] = useState<Record<string, boolean>>({});
+  const [adminSelectedBranches, setAdminSelectedBranches] = useState<Record<string, string[]>>({});
+
 
   useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
 
@@ -420,6 +424,19 @@ export default function Home() {
     await supabase.auth.signOut();
     setSession(null);
     setCurrentUserProfile(null);
+  }
+
+  async function setAdminAllBranchAccess(userId: string, enabled: boolean) {
+    if (!isMasterOwner) return notify("Only the Master Owner can change global branch access.");
+    setAdminAllBranchSaving((current) => ({ ...current, [userId]: true }));
+    const { error } = await supabase.rpc("owner_set_admin_store_scope", {
+      p_user_id: userId,
+      p_all_branches: enabled,
+    });
+    setAdminAllBranchSaving((current) => ({ ...current, [userId]: false }));
+    if (error) return notify("All-branch access update failed: " + error.message);
+    setAdminAllBranchScope((current) => ({ ...current, [userId]: enabled }));
+    notify(enabled ? "Access to all current and future branches granted." : "All-branch access revoked. Explicit branch grants remain.");
   }
 
   async function grantAdminPermission(userId: string, permissionKey: string, grant: boolean) {
@@ -2251,16 +2268,53 @@ export default function Home() {
                             ) : "—"}
                           </td>
                           <td className="px-2 py-3">
-                            {isMasterOwner && (user.role === "MAIN_ADMIN" || user.role === "SUB_ADMIN") && user.id !== currentUserProfile?.id ? (
-                              <div className="flex min-w-44 flex-col gap-1">
+                            {isMasterOwner && user.id !== currentUserProfile?.id ? (
+                              <div className="flex min-w-52 flex-col gap-2">
+                                <label className="flex items-center gap-2 font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(adminAllBranchScope[user.id])}
+                                    disabled={!user.is_verified || Boolean(adminAllBranchSaving[user.id])}
+                                    onChange={(e) => void setAdminAllBranchAccess(user.id, e.target.checked)}
+                                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                                  />
+                                  All branches (including future branches)
+                                </label>
+                                <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-slate-200 p-2">
+                                  {stores.map((store) => (
+                                    <label key={store.id} className="flex items-center gap-2 text-xs">
+                                      <input
+                                        type="checkbox"
+                                        checked={(adminSelectedBranches[user.id] || []).includes(store.id)}
+                                        onChange={(e) => setAdminSelectedBranches((current) => ({
+                                          ...current,
+                                          [user.id]: e.target.checked
+                                            ? [...(current[user.id] || []), store.id]
+                                            : (current[user.id] || []).filter((id) => id !== store.id),
+                                        }))}
+                                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                                      />
+                                      {store.name}
+                                    </label>
+                                  ))}
+                                </div>
                                 <select value={adminGrantStores[user.id] || ""} onChange={(e) => setAdminGrantStores((current) => ({ ...current, [user.id]: e.target.value }))} className="rounded border px-2 py-1 text-xs">
-                                  <option value="">Choose branch</option>
+                                  <option value="">Choose branch to grant/revoke</option>
                                   {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
                                 </select>
                                 <div className="flex gap-1">
-                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant</button>
-                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",false)} className="rounded border px-2 py-1 text-xs">Revoke</button>
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",true)} className="rounded bg-blue-600 px-2 py-1 text-xs text-white">Grant branch</button>
+                                  <button onClick={() => void grantAdminStore(user.id,adminGrantStores[user.id] || "",false)} className="rounded border px-2 py-1 text-xs">Revoke branch</button>
                                 </div>
+                                <button
+                                  onClick={async () => {
+                                    const selected = adminSelectedBranches[user.id] || [];
+                                    if (!selected.length) return notify("Tick at least one branch first.");
+                                    for (const storeId of selected) await grantAdminStore(user.id, storeId, true);
+                                    setAdminSelectedBranches((current) => ({ ...current, [user.id]: [] }));
+                                  }}
+                                  className="rounded border border-blue-200 px-2 py-1 text-xs font-semibold text-blue-700"
+                                >Grant selected branches</button>
                               </div>
                             ) : "—"}
                           </td>
