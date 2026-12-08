@@ -441,8 +441,10 @@ export default function Home() {
 
   async function grantAdminPermission(userId: string, permissionKey: string, grant: boolean) {
     if (!isMasterOwner) return notify("Only the Primary Owner can change user permissions.");
-    const rpc = grant ? "owner_grant_admin_permission" : "owner_revoke_admin_permission";
-    const { error } = await supabase.rpc(rpc, { p_user_id: userId, p_permission_key: permissionKey });
+    const { error } = await supabase.rpc("owner_set_user_permission", {
+      p_user_id: userId, p_permission_key: permissionKey,
+      p_store_id: null, p_granted: grant,
+    });
     if (error) return notify("Permission update failed: " + error.message);
     notify(grant ? "Permission granted." : "Permission revoked.");
     await fetchAllData();
@@ -2183,7 +2185,7 @@ export default function Home() {
                               }
                               className="rounded border border-slate-200 bg-white px-2 py-1 font-medium"
                             >
-                              <option value="MAIN_ADMIN">MAIN_ADMIN</option>
+                                                            <option value="MAIN_ADMIN">MAIN_ADMIN</option>
                               <option value="SUB_ADMIN">SUB_ADMIN</option>
                               <option value="STORE_MANAGER">STORE_MANAGER</option>
                               <option value="PERSONNEL_MANAGER">PERSONNEL_MANAGER</option>
@@ -2195,8 +2197,7 @@ export default function Home() {
                               <option value="PURCHASING_MANAGER">PURCHASING_MANAGER</option>
                               <option value="STOCK_CONTROLLER">STOCK_CONTROLLER</option>
                               <option value="ACCOUNTANT">ACCOUNTANT</option>
-                              <option value="STAFF">STAFF</option>
-                            </select>
+                              <option value="STAFF">STAFF</option></select>
                           </td>
 
                           <td className="px-3 py-4">
