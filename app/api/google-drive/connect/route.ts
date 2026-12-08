@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { getAuthenticatedOwner, signOAuthState } from "@/lib/google-drive";
 
-export const runtime = "nodejs";
 export async function GET(request: Request) {
   try {
     const userId = await getAuthenticatedOwner(request);
