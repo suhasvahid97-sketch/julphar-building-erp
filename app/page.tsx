@@ -139,9 +139,33 @@ export default function Home() {
   const [adminAllBranchScope, setAdminAllBranchScope] = useState<Record<string, boolean>>({});
   const [adminAllBranchSaving, setAdminAllBranchSaving] = useState<Record<string, boolean>>({});
   const [adminSelectedBranches, setAdminSelectedBranches] = useState<Record<string, string[]>>({});
+  const [adminAccessMatrix, setAdminAccessMatrix] = useState<any>({ permissions: [], branch_scopes: [], branch_grants: [], managers: [], coupons: [], discount_threshold: 10 });
+  const [adminBulkPermissionKeys, setAdminBulkPermissionKeys] = useState<Record<string, string[]>>({});
+  const [adminManagerSelections, setAdminManagerSelections] = useState<Record<string, string>>({});
+  const [adminDiscountThreshold, setAdminDiscountThreshold] = useState("10");
+  const [adminCouponCode, setAdminCouponCode] = useState("");
+  const [adminCouponType, setAdminCouponType] = useState<"PERCENT" | "FIXED">("PERCENT");
+  const [adminCouponValue, setAdminCouponValue] = useState("5");
+  const [adminCouponExpiry, setAdminCouponExpiry] = useState("");
+  const [adminCouponBranches, setAdminCouponBranches] = useState<string[]>([]);
 
 
   useEffect(() => { let active = true; supabase.rpc("is_primary_owner").then(({ data, error }) => { if (active && !error) setIsMasterOwner(data === true); }); return () => { active = false; }; }, []);
+
+  async function loadAdminAccessMatrix() {
+    if (!isMasterOwner) return;
+    const { data, error } = await supabase.rpc("owner_get_access_matrix");
+    if (error) { notify("Could not load detailed access matrix: " + error.message); return; }
+    const matrix = data || {};
+    setAdminAccessMatrix(matrix);
+    setAdminDiscountThreshold(String(matrix.discount_threshold ?? 10));
+    const all = Object.fromEntries((matrix.branch_scopes || []).map((x: any) => [x.user_id, Boolean(x.all_branches)]));
+    setAdminAllBranchScope(all);
+  }
+
+  useEffect(() => {
+    if (isMasterOwner && activeTab === "Admin & Permissions") void loadAdminAccessMatrix();
+  }, [isMasterOwner, activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -427,16 +451,77 @@ export default function Home() {
   }
 
   async function setAdminAllBranchAccess(userId: string, enabled: boolean) {
-    if (!isMasterOwner) return notify("Only the Primary Owner can change global branch access.");
+    if (!isMasterOwner) return notify("Only the Primary Owner can change branch scope.");
     setAdminAllBranchSaving((current) => ({ ...current, [userId]: true }));
-    const { error } = await supabase.rpc("owner_set_admin_store_scope", {
-      p_user_id: userId,
-      p_all_branches: enabled,
+    const { error } = await supabase.rpc("owner_set_user_branch_scope", {
+      p_user_id: userId, p_scope_type: enabled ? "ALL_BRANCHES" : "NONE", p_store_ids: [],
     });
     setAdminAllBranchSaving((current) => ({ ...current, [userId]: false }));
-    if (error) return notify("All-branch access update failed: " + error.message);
+    if (error) return notify("Branch scope update failed: " + error.message);
     setAdminAllBranchScope((current) => ({ ...current, [userId]: enabled }));
-    notify(enabled ? "Access to all current and future branches granted." : "All-branch access revoked. Explicit branch grants remain.");
+    notify(enabled ? "All current and future branches granted." : "All-branch access removed.");
+    await loadAdminAccessMatrix();
+  }
+
+  async function saveSelectedBranchScope(userId: string) {
+    const selected = adminSelectedBranches[userId] || [];
+    if (!selected.length) return notify("Select at least one branch.");
+    const { error } = await supabase.rpc("owner_set_user_branch_scope", {
+      p_user_id: userId, p_scope_type: "SELECTED_BRANCHES", p_store_ids: selected,
+    });
+    if (error) return notify("Selected branch scope failed: " + error.message);
+    notify("Selected branch access saved.");
+    await loadAdminAccessMatrix();
+  }
+
+  async function savePermissionMatrix(userId: string, permissionKey: string, enabled: boolean, storeId: string | null = null) {
+    const { error } = await supabase.rpc("owner_set_user_permission", {
+      p_user_id: userId, p_permission_key: permissionKey, p_store_id: storeId, p_granted: enabled,
+    });
+    if (error) return notify("Permission update failed: " + error.message);
+    await loadAdminAccessMatrix();
+  }
+
+  async function saveBulkPermissions(userId: string, enabled: boolean) {
+    const keys = adminBulkPermissionKeys[userId] || [];
+    if (!keys.length) return notify("Select one or more permissions first.");
+    const storesForUser = adminSelectedBranches[userId] || [];
+    const targets: (string | null)[] = adminAllBranchScope[userId] ? [null] : storesForUser.length ? storesForUser : [null];
+    for (const key of keys) for (const storeId of targets) {
+      const { error } = await supabase.rpc("owner_set_user_permission", { p_user_id: userId, p_permission_key: key, p_store_id: storeId, p_granted: enabled });
+      if (error) return notify("Bulk permission update stopped: " + error.message);
+    }
+    notify(enabled ? "Selected permissions granted." : "Selected permissions revoked.");
+    await loadAdminAccessMatrix();
+  }
+
+  async function saveManager(userId: string, managerId: string, assign: boolean) {
+    if (!managerId) return notify("Choose a manager first.");
+    const { error } = await supabase.rpc("owner_set_manager", { p_manager_user_id: managerId, p_subordinate_user_id: userId, p_assign: assign });
+    if (error) return notify("Reporting-line update failed: " + error.message);
+    notify("Reporting line updated.");
+    await loadAdminAccessMatrix();
+  }
+
+  async function saveDiscountThreshold() {
+    const value = Number(adminDiscountThreshold);
+    if (!Number.isFinite(value) || value < 0 || value > 100) return notify("Enter a threshold from 0 to 100.");
+    const { error } = await supabase.rpc("owner_set_discount_threshold", { p_threshold: value });
+    if (error) return notify("Discount policy update failed: " + error.message);
+    notify("Discount approval threshold saved.");
+    await loadAdminAccessMatrix();
+  }
+
+  async function saveCoupon() {
+    if (!adminCouponCode.trim() || !Number.isFinite(Number(adminCouponValue)) || Number(adminCouponValue) <= 0) return notify("Enter a valid coupon code and discount.");
+    const { error } = await supabase.rpc("owner_upsert_coupon", {
+      p_coupon: { code: adminCouponCode.trim().toUpperCase(), discount_type: adminCouponType, discount_value: Number(adminCouponValue), expires_at: adminCouponExpiry || null, active: true },
+      p_store_ids: adminCouponBranches,
+    });
+    if (error) return notify("Coupon save failed: " + error.message);
+    setAdminCouponCode(""); setAdminCouponExpiry("");
+    notify("Coupon created.");
+    await loadAdminAccessMatrix();
   }
 
   async function grantAdminPermission(userId: string, permissionKey: string, grant: boolean) {
